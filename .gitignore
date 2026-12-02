@@ -1,0 +1,19 @@
+# === Build Output ===
+schemas/gschemas.compiled
+*.mo
+*.zip
+dist/
+
+# === Environment & Secrets ===
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# === OS Artifacts ===
+.DS_Store
+Thumbs.db
