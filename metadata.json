@@ -1,0 +1,11 @@
+{
+  "uuid": "clipboard-hub@mahyardyn",
+  "name": "Clipboard Hub",
+  "description": "Theme-native clipboard history manager for GNOME Shell. Reads and writes the system clipboard to store text and image history locally with live search, pinning, tagging, inline editing, private mode, and customizable keybindings.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/mahyardyn/gnome-clipboard-hub",
+  "gettext-domain": "clipboard-hub",
+  "settings-schema": "org.gnome.shell.extensions.clipboard-hub",
+  "version": 1,
+  "version-name": "1.0.0"
+}

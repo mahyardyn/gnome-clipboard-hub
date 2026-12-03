@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="clipboard-hub">
+  <schema id="org.gnome.shell.extensions.clipboard-hub"
+          path="/org/gnome/shell/extensions/clipboard-hub/">
+
+    <key name="import-history-from" type="s">
+      <default>''</default>
+      <summary>Directory of an extracted history archive to import</summary>
+      <description>Set by the preferences window; cleared by the extension after import completes.</description>
+    </key>
+
+    <key name="paste-button" type="b">
+      <default>true</default>
+      <summary>Show paste button on each entry</summary>
+      <description>Display a quick-paste action button on each clipboard entry.</description>
+    </key>
+
+    <key name="pinned-on-bottom" type="b">
+      <default>false</default>
+      <summary>Place pinned section at the bottom</summary>
+      <description>Display pinned entries below regular history entries instead of above.</description>
+    </key>
+
+    <key name="enable-deletion" type="b">
+      <default>true</default>
+      <summary>Enable deletion of clipboard entries</summary>
+      <description>Allow removing individual entries and clearing history.</description>
+    </key>
+
+    <key name="history-size" type="i">
+      <default>15</default>
+      <range min="1" max="10000"/>
+      <summary>Maximum number of history entries</summary>
+      <description>Number of clipboard entries retained in history.</description>
+    </key>
+
+    <key name="display-mode" type="i">
+      <default>0</default>
+      <range min="0" max="3"/>
+      <summary>Top bar indicator display mode</summary>
+      <description>0: Icon only, 1: Text preview only, 2: Icon and text preview, 3: Hidden.</description>
+    </key>
+
+    <key name="disable-down-arrow" type="b">
+      <default>true</default>
+      <summary>Hide panel dropdown arrow</summary>
+      <description>Omit the dropdown arrow next to the top-bar indicator.</description>
+    </key>
+
+    <key name="blink-icon-on-copy" type="b">
+      <default>true</default>
+      <summary>Blink top-bar icon on copy</summary>
+      <description>Briefly animate the panel icon when new content is copied.</description>
+    </key>
+
+    <key name="show-search-bar" type="b">
+      <default>true</default>
+      <summary>Show search bar in menu</summary>
+      <description>Display a live filter input at the top of the clipboard popup menu.</description>
+    </key>
+
+    <key name="show-private-mode" type="b">
+      <default>true</default>
+      <summary>Show private mode toggle</summary>
+      <description>Display the Private Mode switch in the popup menu footer.</description>
+    </key>
+
+    <key name="show-settings-button" type="b">
+      <default>true</default>
+      <summary>Show settings button</summary>
+      <description>Display the Preferences button in the popup menu footer.</description>
+    </key>
+
+    <key name="show-clear-history-button" type="b">
+      <default>true</default>
+      <summary>Show clear history button</summary>
+      <description>Display the Clear History button in the popup menu footer.</description>
+    </key>
+
+    <key name="clear-on-boot" type="b">
+      <default>false</default>
+      <summary>Clear clipboard history on boot</summary>
+      <description>Remove unpinned clipboard history when the session starts.</description>
+    </key>
+
+    <key name="paste-on-select" type="b">
+      <default>true</default>
+      <summary>Paste immediately on selection</summary>
+      <description>Simulate paste keystroke after selecting an entry from the menu.</description>
+    </key>
+
+    <key name="preview-size" type="i">
+      <default>48</default>
+      <range min="10" max="100"/>
+      <summary>Menu entry preview length</summary>
+      <description>Maximum number of characters shown for each entry in the popup menu.</description>
+    </key>
+
+    <key name="topbar-preview-size" type="i">
+      <default>10</default>
+      <range min="1" max="100"/>
+      <summary>Top-bar preview length</summary>
+      <description>Maximum number of characters shown for the active entry in the top bar.</description>
+    </key>
+
+    <key name="cache-size" type="i">
+      <default>5</default>
+      <range min="1" max="1024"/>
+      <summary>Maximum cache file size in MB</summary>
+      <description>If registry.txt exceeds this limit, older unpinned entries are pruned.</description>
+    </key>
+
+    <key name="cache-only-favorites" type="b">
+      <default>false</default>
+      <summary>Persist only pinned entries to disk</summary>
+      <description>Keep unpinned clipboard entries in memory only without writing them to registry.txt.</description>
+    </key>
+
+    <key name="notify-on-copy" type="b">
+      <default>false</default>
+      <summary>Notify on copy</summary>
+      <description>Show a desktop notification when new content is copied to the clipboard.</description>
+    </key>
+
+    <key name="notify-on-cycle" type="b">
+      <default>true</default>
+      <summary>Notify when cycling entries</summary>
+      <description>Show a notification when cycling through history with keyboard shortcuts.</description>
+    </key>
+
+    <key name="notify-on-clear" type="b">
+      <default>true</default>
+      <summary>Notify when history is cleared</summary>
+      <description>Show a notification after clearing clipboard history.</description>
+    </key>
+
+    <key name="confirm-clear" type="b">
+      <default>true</default>
+      <summary>Confirm before clearing history</summary>
+      <description>Prompt with a confirmation dialog before clearing clipboard history.</description>
+    </key>
+
+    <key name="confirm-pinned-delete" type="b">
+      <default>true</default>
+      <summary>Confirm before deleting pinned entries</summary>
+      <description>Prompt with a confirmation dialog before deleting a pinned entry.</description>
+    </key>
+
+    <key name="strip-text" type="b">
+      <default>false</default>
+      <summary>Trim surrounding whitespace</summary>
+      <description>Strip leading and trailing whitespace from copied text entries.</description>
+    </key>
+
+    <key name="move-item-first" type="b">
+      <default>false</default>
+      <summary>Move selected entry to top</summary>
+      <description>Promote an entry to the top of the list when selected.</description>
+    </key>
+
+    <key name="keep-selected-on-clear" type="b">
+      <default>false</default>
+      <summary>Keep active entry when clearing</summary>
+      <description>Preserve the currently selected clipboard entry after clearing history.</description>
+    </key>
+
+    <key name="enable-keybindings" type="b">
+      <default>true</default>
+      <summary>Enable global keyboard shortcuts</summary>
+      <description>Allow toggling, clearing, and cycling clipboard history via global hotkeys.</description>
+    </key>
+
+    <key name="clear-history" type="as">
+      <default><![CDATA[['<Control>F10']]]></default>
+      <summary>Clear history shortcut</summary>
+    </key>
+
+    <key name="prev-entry" type="as">
+      <default><![CDATA[['<Control>F11']]]></default>
+      <summary>Previous entry shortcut</summary>
+    </key>
+
+    <key name="next-entry" type="as">
+      <default><![CDATA[['<Control>F12']]]></default>
+      <summary>Next entry shortcut</summary>
+    </key>
+
+    <key name="toggle-menu" type="as">
+      <default><![CDATA[['<Control>F9']]]></default>
+      <summary>Toggle menu shortcut</summary>
+    </key>
+
+    <key name="private-mode-binding" type="as">
+      <default><![CDATA[['<Control>F8']]]></default>
+      <summary>Toggle private mode shortcut</summary>
+    </key>
+
+    <key name="cache-images" type="b">
+      <default>true</default>
+      <summary>Cache copied images to disk</summary>
+      <description>Store copied image data in the local cache directory.</description>
+    </key>
+
+    <key name="excluded-apps" type="as">
+      <default>[]</default>
+      <summary>Excluded applications</summary>
+      <description>WM_CLASS names of applications whose clipboard copies are ignored.</description>
+    </key>
+
+    <key name="clear-history-on-interval" type="b">
+      <default>false</default>
+      <summary>Enable scheduled history cleanup</summary>
+      <description>Automatically clear unpinned history at a configured interval.</description>
+    </key>
+
+    <key name="clear-history-interval" type="i">
+      <default>60</default>
+      <range min="1"/>
+      <summary>Cleanup interval in minutes</summary>
+      <description>Minutes between automatic history cleanups.</description>
+    </key>
+
+    <key name="next-history-clear" type="i">
+      <default>-1</default>
+      <summary>Next scheduled cleanup timestamp</summary>
+      <description>Unix timestamp in seconds for the next automatic cleanup, or -1 if unset.</description>
+    </key>
+
+    <key name="case-sensitive-search" type="b">
+      <default>false</default>
+      <summary>Case-sensitive search</summary>
+      <description>Match exact character case when filtering clipboard entries.</description>
+    </key>
+
+    <key name="regex-search" type="b">
+      <default>false</default>
+      <summary>Regular expression search</summary>
+      <description>Interpret the search bar query as a regular expression.</description>
+    </key>
+
+    <key name="open-at-cursor" type="b">
+      <default>true</default>
+      <summary>Open menu at pointer</summary>
+      <description>Position the popup menu near the cursor when opened via shortcut.</description>
+    </key>
+
+    <key name="show-delete-button" type="b">
+      <default>true</default>
+      <summary>Show delete button on entries</summary>
+    </key>
+
+    <key name="show-tag-button" type="b">
+      <default>true</default>
+      <summary>Show tag button on entries</summary>
+    </key>
+
+    <key name="show-pin-button" type="b">
+      <default>true</default>
+      <summary>Show pin button on entries</summary>
+    </key>
+
+    <key name="show-edit-button" type="b">
+      <default>true</default>
+      <summary>Show edit button on text entries</summary>
+    </key>
+
+    <key name="show-preview-button" type="b">
+      <default>true</default>
+      <summary>Show preview button on image entries</summary>
+    </key>
+
+    <key name="row-actions-visibility" type="s">
+      <choices>
+        <choice value="hover"/>
+        <choice value="always"/>
+        <choice value="hidden"/>
+      </choices>
+      <default>'hover'</default>
+      <summary>Row action buttons visibility</summary>
+      <description>When per-entry action buttons are shown: hover, always, or hidden.</description>
+    </key>
+
+  </schema>
+</schemalist>
