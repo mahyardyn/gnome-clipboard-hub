@@ -1,0 +1,586 @@
+.ch-panel-box {
+    transition: background-color 150ms ease-in-out, opacity 150ms ease-in-out;
+}
+
+.ch-panel-box .ch-panel-icon {
+    transition: color 150ms ease-in-out, opacity 150ms ease-in-out;
+}
+
+.ch-panel-box.ch-private {
+    opacity: 0.55;
+}
+
+.ch-panel-thumb-wrap {
+    margin-right: 4px;
+}
+
+.ch-panel-thumb {
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    border-radius: 3px;
+    width: 1em;
+    height: 1em;
+    margin-right: 0.25em;
+}
+
+.ch-popup-menu {
+    width: 396px;
+    min-width: 396px;
+    max-width: 396px;
+    height: 488px;
+    min-height: 488px;
+    max-height: 488px;
+    border-radius: 16px;
+}
+
+.ch-divider {
+    height: 1px;
+    background-color: rgba(128, 128, 128, 0.16);
+    margin: 4px 10px;
+}
+
+.ch-private-banner {
+    padding: 0 10px 4px 10px;
+}
+
+.ch-private-banner-box {
+    spacing: 6px;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background-color: rgba(230, 97, 0, 0.12);
+}
+
+.ch-private-banner-text {
+    font-size: 0.78em;
+    font-weight: 600;
+    color: #e66100;
+}
+
+.ch-search-row {
+    padding: 6px 10px 4px 10px;
+}
+
+.ch-search-shell {
+    spacing: 4px;
+    padding: 4px 8px;
+    border-radius: 10px;
+    background-color: rgba(128, 128, 128, 0.08);
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    transition: border-color 140ms ease-in-out, background-color 140ms ease-in-out;
+}
+
+.ch-search-shell.ch-search-focused {
+    border-color: rgba(53, 132, 228, 0.75);
+    background-color: rgba(128, 128, 128, 0.12);
+}
+
+.ch-search-icon {
+    opacity: 0.8;
+    margin-left: 2px;
+}
+
+.ch-search-entry {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 2px 4px;
+    min-height: 22px;
+}
+
+.ch-search-entry:focus {
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.ch-search-inline-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    padding: 0;
+    opacity: 0.8;
+}
+
+.ch-search-inline-btn:hover,
+.ch-search-inline-btn:focus {
+    opacity: 1;
+    background-color: rgba(128, 128, 128, 0.16);
+}
+
+.ch-search-toggle-btn {
+    width: 24px;
+    height: 22px;
+    border-radius: 6px;
+    padding: 0;
+    font-size: 0.8em;
+    font-weight: 600;
+    opacity: 0.42;
+    background-color: transparent;
+}
+
+.ch-search-regex-btn {
+    padding-top: 2px;
+}
+
+.ch-search-toggle-btn:hover,
+.ch-search-toggle-btn:focus {
+    opacity: 0.85;
+    background-color: rgba(128, 128, 128, 0.14);
+}
+
+.ch-search-toggle-btn.ch-search-toggle-active {
+    opacity: 1;
+    background-color: rgba(53, 132, 228, 0.18);
+    color: #3584e4;
+}
+
+.ch-filter-row {
+    padding: 4px 10px;
+}
+
+.ch-filter-bar {
+    spacing: 6px;
+}
+
+.ch-filter-chip {
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 0.82em;
+    font-weight: 500;
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+
+.ch-filter-chip:hover,
+.ch-filter-chip:focus {
+    background-color: rgba(128, 128, 128, 0.1);
+}
+
+.ch-filter-chip.ch-filter-chip-active {
+    font-weight: 600;
+    background-color: rgba(53, 132, 228, 0.16);
+    color: #3584e4;
+}
+
+.ch-tag-sub-row {
+    spacing: 5px;
+    padding: 2px 10px 4px 10px;
+}
+
+.ch-tag-sub-chip {
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 0.76em;
+    font-weight: 600;
+    background-color: rgba(128, 128, 128, 0.1);
+}
+
+.ch-tag-sub-chip:hover,
+.ch-tag-sub-chip:focus {
+    background-color: rgba(128, 128, 128, 0.18);
+}
+
+.ch-tag-sub-chip.ch-tag-sub-chip-active {
+    background-color: rgba(53, 132, 228, 0.2);
+    color: #3584e4;
+}
+
+.ch-section-header {
+    padding: 6px 18px 2px 18px;
+}
+
+.ch-section-title {
+    font-size: 0.72em;
+    font-weight: 700;
+    opacity: 0.65;
+}
+
+.ch-scroll-area {
+    padding-right: 4px;
+}
+
+.ch-scroll-content {
+    padding: 4px 0 8px 0;
+}
+
+.ch-list-section {
+    padding: 0;
+}
+
+.ch-scroll-area StScrollBar {
+    padding: 2px 3px 2px 2px;
+}
+
+.ch-scroll-area StScrollBar StBin#trough {
+    background-color: transparent;
+}
+
+.ch-scroll-area StScrollBar StButton#vhandle {
+    width: 4px;
+    min-width: 4px;
+    border-radius: 999px;
+    opacity: 0.28;
+    background-color: rgba(128, 128, 128, 0.45);
+}
+
+.ch-scroll-area StScrollBar StButton#vhandle:hover,
+.ch-scroll-area StScrollBar StButton#vhandle:active {
+    opacity: 0.65;
+}
+
+.ch-confirm-pill-btn {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: rgba(224, 27, 36, 0.22);
+    color: #e01b24;
+    font-size: 0.8em;
+    font-weight: 700;
+}
+
+.ch-confirm-pill-btn:hover,
+.ch-confirm-pill-btn:focus {
+    background-color: rgba(224, 27, 36, 0.34);
+}
+
+.ch-entry-row,
+.ch-entry-row:hover,
+.ch-entry-row.ch-row-actions-visible {
+    min-height: 40px;
+    height: 40px;
+    max-height: 40px;
+    padding: 4px 8px;
+    margin: 1px 10px;
+    border-radius: 8px;
+    background-color: transparent;
+}
+
+.ch-entry-row:hover,
+.ch-entry-row.ch-row-actions-visible {
+    background-color: rgba(128, 128, 128, 0.12);
+}
+
+.ch-row-base {
+    spacing: 8px;
+    min-height: 40px;
+    height: 40px;
+    max-height: 40px;
+}
+
+.ch-row-active {
+    background-color: rgba(53, 132, 228, 0.12);
+}
+
+.ch-row-active:hover,
+.ch-row-active.ch-row-actions-visible {
+    background-color: rgba(53, 132, 228, 0.18);
+}
+
+.ch-code-text {
+    font-family: monospace;
+    font-size: 0.88em;
+}
+
+.ch-row-active .ch-active-bar {
+    background-color: #3584e4;
+}
+
+.ch-color-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+.ch-content-badge {
+    opacity: 0.72;
+}
+
+.ch-menu-thumb-frame {
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 6px;
+    overflow: hidden;
+    background-color: rgba(128, 128, 128, 0.08);
+}
+
+.ch-menu-thumb {
+    width: 40px;
+    height: 28px;
+}
+
+.ch-image-info {
+    spacing: 1px;
+}
+
+.ch-image-title {
+    font-weight: 600;
+    font-size: 0.9em;
+}
+
+.ch-image-meta {
+    font-size: 0.76em;
+    opacity: 0.65;
+}
+
+.ch-thumb-fallback {
+    opacity: 0.7;
+}
+
+.ch-pin-badge {
+    opacity: 0.55;
+    color: #3584e4;
+}
+
+.ch-row-actions {
+    spacing: 1px;
+    margin-left: 6px;
+}
+
+.popup-menu-item .ch-action-btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 6px;
+    opacity: 0.85;
+    transition: background-color 120ms ease-in-out, opacity 120ms ease-in-out;
+}
+
+.popup-menu-item .ch-action-btn:hover,
+.popup-menu-item .ch-action-btn:focus {
+    opacity: 1;
+    background-color: rgba(128, 128, 128, 0.16);
+}
+
+.popup-menu-item .ch-action-btn-danger {
+    margin-left: 6px;
+}
+
+.popup-menu-item .ch-action-btn-danger:hover,
+.popup-menu-item .ch-action-btn-danger:focus {
+    opacity: 1;
+    background-color: rgba(224, 27, 36, 0.14);
+    color: #e01b24;
+}
+
+.ch-pin-btn.ch-pin-active {
+    opacity: 1;
+    color: #3584e4;
+}
+
+.ch-tag-pill {
+    font-size: 0.76em;
+    font-weight: 600;
+    background-color: rgba(128, 128, 128, 0.14);
+    border-radius: 999px;
+    padding: 1px 8px;
+}
+
+.ch-mono-text {
+    font-family: monospace;
+    font-size: 0.92em;
+}
+
+.ch-tag-sheet {
+    padding: 10px 12px;
+    spacing: 8px;
+}
+
+.ch-tag-sheet-title {
+    font-size: 0.9em;
+    font-weight: 700;
+}
+
+.ch-tag-chips-row {
+    spacing: 4px;
+}
+
+.ch-tag-sheet-actions {
+    spacing: 6px;
+    padding-top: 4px;
+}
+
+.ch-tag-save-btn {
+    background-color: rgba(53, 132, 228, 0.22);
+    color: #3584e4;
+    font-weight: 700;
+}
+
+.ch-tag-save-btn:hover,
+.ch-tag-save-btn:focus {
+    background-color: rgba(53, 132, 228, 0.34);
+}
+
+.ch-filter-empty-row {
+    padding: 8px 10px;
+}
+
+.ch-filter-empty-box {
+    min-height: 120px;
+    spacing: 8px;
+}
+
+.ch-filter-empty-icon {
+    opacity: 0.5;
+}
+
+.ch-filter-empty-title {
+    font-weight: 600;
+    opacity: 0.78;
+}
+
+.ch-footer-row {
+    padding: 6px 10px 8px 10px;
+}
+
+.ch-footer-bar {
+    spacing: 6px;
+}
+
+.ch-confirm-bar {
+    spacing: 6px;
+    min-height: 28px;
+}
+
+.ch-confirm-label {
+    font-size: 0.84em;
+    font-weight: 600;
+}
+
+.ch-confirm-btn {
+    border-radius: 7px;
+    padding: 3px 10px;
+    font-size: 0.82em;
+    font-weight: 600;
+    background-color: rgba(128, 128, 128, 0.12);
+}
+
+.ch-confirm-btn:hover,
+.ch-confirm-btn:focus {
+    background-color: rgba(128, 128, 128, 0.2);
+}
+
+.ch-confirm-btn-danger {
+    background-color: rgba(224, 27, 36, 0.16);
+    color: #e01b24;
+}
+
+.ch-confirm-btn-danger:hover,
+.ch-confirm-btn-danger:focus {
+    background-color: rgba(224, 27, 36, 0.26);
+}
+
+.ch-footer-hint {
+    font-size: 0.8em;
+    opacity: 0.72;
+}
+
+.ch-private-pill {
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 0.84em;
+    font-weight: 600;
+    background-color: transparent;
+    border: 1px solid transparent;
+}
+
+.ch-private-pill:hover,
+.ch-private-pill:focus {
+    background-color: rgba(128, 128, 128, 0.12);
+}
+
+.ch-private-pill.ch-private-pill-active {
+    background-color: rgba(230, 97, 0, 0.16);
+    border-color: rgba(230, 97, 0, 0.45);
+    color: #e66100;
+}
+
+.ch-private-pill-box {
+    spacing: 6px;
+}
+
+.ch-footer-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    padding: 0;
+    opacity: 0.9;
+    transition: background-color 120ms ease-in-out, opacity 120ms ease-in-out;
+}
+
+.ch-footer-btn:hover,
+.ch-footer-btn:focus {
+    opacity: 1;
+    background-color: rgba(128, 128, 128, 0.16);
+}
+
+.ch-footer-btn-danger:hover,
+.ch-footer-btn-danger:focus {
+    opacity: 1;
+    background-color: rgba(224, 27, 36, 0.14);
+    color: #e01b24;
+}
+
+.ch-footer-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.ch-countdown-pill {
+    font-family: monospace;
+    font-size: 0.82em;
+    opacity: 0.75;
+    margin-right: 4px;
+}
+
+.ch-empty-state {
+    width: 376px;
+    min-height: 160px;
+    padding: 2em 1.2em;
+}
+
+.ch-empty-icon {
+    icon-size: 48px;
+    opacity: 0.45;
+    margin-bottom: 0.8em;
+}
+
+.ch-empty-title {
+    font-weight: bold;
+    font-size: 1.05em;
+    margin-bottom: 0.3em;
+}
+
+.ch-empty-subtitle {
+    font-size: 0.9em;
+    opacity: 0.65;
+}
+
+.ch-dialog-content {
+    spacing: 10px;
+}
+
+.ch-dialog-title {
+    font-weight: bold;
+    font-size: 1.1em;
+}
+
+.ch-dialog-body {
+    padding-top: 8px;
+}
+
+.ch-edit-surface {
+    background-color: rgba(128, 128, 128, 0.14);
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    border-radius: 8px;
+    padding: 10px;
+    min-width: 400px;
+}
+
+.ch-lightbox-backdrop {
+    background-color: rgba(0, 0, 0, 0.78);
+}
+
+.ch-lightbox-frame {
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.28);
+}
