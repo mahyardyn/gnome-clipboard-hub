@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install GNOME packaging & schema tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gnome-shell libglib2.0-dev-bin gettext
+
+      - name: Validate GSettings schema strictly
+        run: ./build.sh schemas && rm -f schemas/gschemas.compiled
+
+      - name: Run unit and schema tests
+        run: node --test tests/*.test.js
+
+      - name: Build and verify extension bundle
+        run: ./build.sh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" dist/clipboard-hub@mahyardyn.shell-extension.zip --generate-notes
