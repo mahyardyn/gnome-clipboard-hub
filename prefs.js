@@ -13,6 +13,9 @@ export default class ClipboardHubPreferences extends ExtensionPreferences {
         for (const page of builder.buildPages())
             window.add(page);
 
-        window.connect('close-request', () => builder.destroy());
+        window.connect('close-request', () => {
+            builder.destroy();
+            window._settings = null;
+        });
     }
 }

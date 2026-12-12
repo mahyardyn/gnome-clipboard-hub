@@ -6,6 +6,5 @@
   "url": "https://github.com/mahyardyn/gnome-clipboard-hub",
   "gettext-domain": "clipboard-hub",
   "settings-schema": "org.gnome.shell.extensions.clipboard-hub",
-  "version": 1,
   "version-name": "1.0.0"
 }
