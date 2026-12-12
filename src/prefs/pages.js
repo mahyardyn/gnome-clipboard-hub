@@ -126,7 +126,7 @@ export class PreferencesBuilder {
 
         const version = this.#metadata['version-name']
             ? `v${this.#metadata['version-name']}`
-            : (this.#metadata.version ? `v${this.#metadata.version}` : '');
+            : '';
         const title = this.#metadata.name || 'Clipboard Hub';
         const info = new Gtk.Label({
             label: `${title}${version ? ` ${version}` : ''}  ·  © 2026 mahyardyn  ·`,
@@ -235,6 +235,7 @@ export class PreferencesBuilder {
         const group = new Adw.PreferencesGroup({ title: _('Menu & Search') });
         this.#addCounter(group, SchemaKey.MENU_PREVIEW_CHARS, _('Row preview length'), _('Maximum characters displayed per entry in the menu'), 10, 100);
         this.#addToggle(group, SchemaKey.PINNED_AT_BOTTOM, _('Place pinned items at bottom'), _('Show pinned entries below regular history'));
+        this.#addToggle(group, SchemaKey.ENABLE_PINNED_DRAG_DROP, _('Reorder pinned items by dragging'), _('Show a drag handle on pinned entries to reorder them'));
         this.#addToggle(group, SchemaKey.POPUP_AT_POINTER, _('Open menu at pointer'), _('Anchor the popup near the cursor when opened via shortcut'));
         this.#addToggle(group, SchemaKey.SHOW_SEARCH, _('Show search bar'), _('Include a live filter input at the top of the menu'));
 
@@ -685,9 +686,9 @@ export class PreferencesBuilder {
             if (!GLib.file_test(indexPath, GLib.FileTest.EXISTS))
                 throw new Error(_('Clipboard history is empty'));
 
-            const [, contents] = await Gio.file_new_for_path(indexPath).load_contents_async(this.#cancellable);
+            const [contents] = await Gio.File.new_for_path(indexPath).load_contents_async(this.#cancellable);
             const images = JSON.parse(new TextDecoder().decode(contents))
-                .filter(entry => entry.mimetype?.startsWith('image/'))
+                .filter(entry => entry.mimetype && entry.mimetype.startsWith('image/'))
                 .map(entry => GLib.path_get_basename(entry.contents))
                 .filter(name => GLib.file_test(`${this.#cacheDir}/${name}`, GLib.FileTest.EXISTS));
 
@@ -713,7 +714,7 @@ export class PreferencesBuilder {
             const indexName = GLib.file_test(`${dir}/history.json`, GLib.FileTest.EXISTS)
                 ? 'history.json'
                 : 'registry.txt';
-            const indexFile = Gio.file_new_for_path(`${dir}/${indexName}`);
+            const indexFile = Gio.File.new_for_path(`${dir}/${indexName}`);
             const info = await indexFile.query_info_async(
                 'standard::type',
                 Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
@@ -724,15 +725,17 @@ export class PreferencesBuilder {
             if (type !== Gio.FileType.REGULAR)
                 throw new Error(_('The selected file is not a clipboard history archive'));
 
-            const [, contents] = await indexFile.load_contents_async(this.#cancellable);
+            const [contents] = await indexFile.load_contents_async(this.#cancellable);
             if (!Array.isArray(JSON.parse(new TextDecoder().decode(contents))))
                 throw new Error(_('The selected file is not a clipboard history archive'));
 
             this.#stagingDir = dir;
             this.#settings.set_string(SchemaKey.PENDING_IMPORT_DIR, dir);
         } catch (err) {
-            if (dir)
-                removeTree(Gio.File.new_for_path(dir)).catch(() => {});
+            if (dir) {
+                removeTree(Gio.File.new_for_path(dir))
+                    .catch(cleanErr => console.warn(`Clipboard Hub: cleanup failed: ${cleanErr.message}`));
+            }
             this.#showAlert(err.message);
         }
     }
@@ -740,7 +743,8 @@ export class PreferencesBuilder {
     #finishImport() {
         if (this.#settings.get_string(SchemaKey.PENDING_IMPORT_DIR) || !this.#stagingDir)
             return;
-        removeTree(Gio.File.new_for_path(this.#stagingDir)).catch(() => {});
+        removeTree(Gio.File.new_for_path(this.#stagingDir))
+            .catch(cleanErr => console.warn(`Clipboard Hub: cleanup failed: ${cleanErr.message}`));
         this.#stagingDir = null;
         this.#window.add_toast(new Adw.Toast({ title: _('Clipboard history imported') }));
     }

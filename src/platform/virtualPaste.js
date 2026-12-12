@@ -2,6 +2,8 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { SHELL_MAJOR } from './shellCompat.js';
+
 export class PasteSynthesizer {
     #virtualKeyboard;
     #inputPurpose;
@@ -19,27 +21,16 @@ export class PasteSynthesizer {
     }
 
     #createVirtualKeyboard() {
-        const seatProviders = [
-            () => global.stage?.context?.get_backend?.()?.get_default_seat?.(),
-            () => global.stage?.get_context?.()?.get_backend?.()?.get_default_seat?.(),
-            () => Clutter.get_default_backend?.()?.get_default_seat?.(),
-            () => global.backend?.get_default_seat?.(),
-        ];
-        for (const getSeat of seatProviders) {
-            try {
-                const dev = getSeat()?.create_virtual_device?.(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-                if (dev)
-                    return dev;
-            } catch {
-                // Try next seat provider on this GNOME Shell version.
-            }
-        }
-        return null;
+        const backend = SHELL_MAJOR >= 51
+            ? global.stage.context.get_backend()
+            : Clutter.get_default_backend();
+        return backend.get_default_seat().create_virtual_device(
+            Clutter.InputDeviceType.KEYBOARD_DEVICE
+        );
     }
 
     destroy() {
         Main.inputMethod.disconnectObject(this);
-        this.#virtualKeyboard?.run_dispose?.();
         this.#virtualKeyboard = null;
     }
 

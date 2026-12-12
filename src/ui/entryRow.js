@@ -1,12 +1,13 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 import * as AnimationUtils from 'resource:///org/gnome/shell/misc/animationUtils.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import { boxLayoutProps, menuContainer } from '../platform/shellCompat.js';
+import { boxLayoutProps, setStageCursor } from '../platform/shellCompat.js';
 import { createSymbolicIcon, getSymbolicGicon } from './icons.js';
 
 function createIconAction(iconName, accessibleName, visible, extraClass = '') {
@@ -138,31 +139,27 @@ export function syncRowTagPill(row) {
             text: tag,
             style_class: 'ch-tag-pill',
             y_align: Clutter.ActorAlign.CENTER,
+            visible: !row.actionsOverlay.visible,
         });
         row.baseBox.insert_child_below(row.tagPill, row.pinBadge);
     }
 }
 
-function computeOpaqueOverlayBg(row) {
-    try {
-        const base = menuContainer(row.menu).get_theme_node().get_background_color();
-        const [overR, overG, overB, alpha] = row.selected
-            ? [53, 132, 228, 0.18]
-            : [128, 128, 128, 0.12];
-        const r = Math.round(base.red * (1 - alpha) + overR * alpha);
-        const g = Math.round(base.green * (1 - alpha) + overG * alpha);
-        const b = Math.round(base.blue * (1 - alpha) + overB * alpha);
-        return `rgb(${r}, ${g}, ${b})`;
-    } catch {
-        return null;
-    }
+function isPointerInDragHandleZone(row) {
+    if (!row.dragHandle || !row.dragHandle.visible)
+        return false;
+    if (row.dragHandle.hover)
+        return true;
+    const [px] = global.get_pointer();
+    const [hx] = row.dragHandle.get_transformed_position();
+    const [hw] = row.dragHandle.get_transformed_size();
+    if (hw <= 0)
+        return false;
+    return px <= hx + hw + 8;
 }
 
 export function syncRowActionsVisibility(row, prefs) {
-    if (!row || row.is_finalized?.() || !row.actionsBox || !row.actionsOverlay || !row.pasteBtn || row.pasteBtn.is_finalized?.())
-        return;
-
-    const mode = prefs?.rowActionsVisibility ?? 'hover';
+    const mode = prefs.rowActionsVisibility;
     const hasAnyVisible = Boolean(
         prefs.showPaste ||
         (prefs.showDelete && prefs.allowDelete) ||
@@ -180,56 +177,73 @@ export function syncRowActionsVisibility(row, prefs) {
         row.editBtn.visible = prefs.showEdit;
     if (row.previewBtn)
         row.previewBtn.visible = prefs.showPreview;
+    if (row.dragHandle)
+        row.dragHandle.visible = Boolean(row.item.pinned) && !row._isFiltered && prefs.enablePinnedDragDrop;
 
     if (!hasAnyVisible || mode === 'hidden') {
         row.actionsBox.visible = false;
         row.actionsOverlay.visible = false;
         row.actionsOverlay.reactive = false;
-        if (row.pinBadge)
-            row.pinBadge.visible = Boolean(row.item.pinned);
+        row.pinBadge.visible = Boolean(row.item.pinned);
+        if (row.tagPill)
+            row.tagPill.visible = true;
+        row.label.set_style(null);
+        if (row.imageInfoBox)
+            row.imageInfoBox.set_style(null);
         row.actor.remove_style_class_name('ch-row-actions-visible');
         return;
     }
 
     if (mode === 'always') {
-        if (row.actionsBox.get_parent() !== row.baseBox) {
-            row.actionsBox.get_parent()?.remove_child(row.actionsBox);
+        const parent = row.actionsBox.get_parent();
+        if (parent !== row.baseBox) {
+            if (parent)
+                parent.remove_child(row.actionsBox);
             row.baseBox.add_child(row.actionsBox);
         }
         row.actionsBox.visible = true;
         row.actionsBox.reactive = true;
         row.actionsOverlay.visible = false;
         row.actionsOverlay.reactive = false;
-        if (row.pinBadge)
-            row.pinBadge.visible = Boolean(row.item.pinned) && !prefs.showPin;
+        row.pinBadge.visible = Boolean(row.item.pinned) && !prefs.showPin;
+        if (row.tagPill)
+            row.tagPill.visible = true;
+        row.label.set_style(null);
+        if (row.imageInfoBox)
+            row.imageInfoBox.set_style(null);
         row.actor.add_style_class_name('ch-row-actions-visible');
         return;
     }
 
-    if (row.actionsBox.get_parent() !== row.actionsOverlay) {
-        row.actionsBox.get_parent()?.remove_child(row.actionsBox);
+    const parent = row.actionsBox.get_parent();
+    if (parent !== row.actionsOverlay) {
+        if (parent)
+            parent.remove_child(row.actionsBox);
         row.actionsOverlay.add_child(row.actionsBox);
     }
 
-    const revealed = Boolean(row.hover || row._keyboardFocused || row._actionsHasFocus);
+    const draggingOrHandleHover = Boolean(row._isDragging || isPointerInDragHandleZone(row));
+    const revealed = !draggingOrHandleHover && Boolean(row.hover || row._keyboardFocused || row._actionsHasFocus);
     row.actionsBox.visible = true;
     row.actionsOverlay.visible = revealed;
     row.actionsOverlay.reactive = revealed;
-    if (row.pinBadge) {
-        const showPinIndicator = Boolean(row.item.pinned) && !row._hidePinBadge && (!row._inPinnedSection || row._isFiltered);
-        row.pinBadge.visible = showPinIndicator && !(revealed && prefs.showPin);
-    }
+    const showPinIndicator = Boolean(row.item.pinned) && !row._hidePinBadge && (!row._inPinnedSection || row._isFiltered);
+    row.pinBadge.visible = showPinIndicator && !(revealed && prefs.showPin);
+    if (row.tagPill)
+        row.tagPill.visible = !revealed;
     if (revealed) {
-        const bg = computeOpaqueOverlayBg(row);
-        row.actionsOverlay.set_style(bg ? `background-color: ${bg}; padding-left: 8px;` : 'padding-left: 8px;');
-        if (row.label) {
-            const pad = Math.max(0, Math.ceil(row.actionsBox.width || 0) + 8);
-            row.label.set_style(pad > 8 ? `padding-right: ${pad}px;` : null);
-        }
+        const [, natWidth] = row.actionsBox.get_preferred_width(-1);
+        const actionsWidth = Math.max(row.actionsBox.width || 0, natWidth || 0);
+        const pad = Math.max(0, Math.ceil(actionsWidth) + 8);
+        const padStyle = pad > 8 ? `padding-right: ${pad}px;` : null;
+        row.label.set_style(padStyle);
+        if (row.imageInfoBox)
+            row.imageInfoBox.set_style(padStyle);
         row.actor.add_style_class_name('ch-row-actions-visible');
     } else {
-        if (row.label)
-            row.label.set_style(null);
+        row.label.set_style(null);
+        if (row.imageInfoBox)
+            row.imageInfoBox.set_style(null);
         row.actor.remove_style_class_name('ch-row-actions-visible');
     }
 }
@@ -268,6 +282,32 @@ export function createEntryRow({ item, prefs, menu, getScrollView, handlers }) {
     row.actor.add_child(row.rowStack);
     row.rowStack.add_child(row.baseBox);
 
+    if (item.pinned) {
+        row.dragHandle = new St.Button({
+            style_class: 'ch-drag-handle',
+            reactive: true,
+            track_hover: true,
+            can_focus: false,
+            x_expand: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            accessible_name: _('Drag to reorder pinned item'),
+            child: new St.Icon({
+                icon_name: 'list-drag-handle-symbolic',
+                style_class: 'system-status-icon ch-drag-icon',
+                icon_size: 14,
+            }),
+        });
+        row.dragHandle.connect('notify::hover', () => {
+            if (row._isFiltered || !row._prefs.enablePinnedDragDrop)
+                return;
+            setStageCursor(
+                row.dragHandle.hover ? Meta.Cursor.POINTING_HAND : Meta.Cursor.DEFAULT
+            );
+            syncRowActionsVisibility(row, row._prefs);
+        });
+        row.baseBox.add_child(row.dragHandle);
+    }
+
     if (item.isImage) {
         row.thumbFrame = new St.Bin({
             style_class: 'ch-menu-thumb-frame',
@@ -295,10 +335,12 @@ export function createEntryRow({ item, prefs, menu, getScrollView, handlers }) {
             text: _('Image'),
             style_class: 'ch-image-title',
         });
+        row.imageTitle.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
         row.imageMeta = new St.Label({
             text: formatImageMime(item.mime),
             style_class: 'ch-image-meta',
         });
+        row.imageMeta.clutter_text.set_ellipsize(Pango.EllipsizeMode.END);
         row.imageInfoBox.add_child(row.imageTitle);
         row.imageInfoBox.add_child(row.imageMeta);
         row.baseBox.add_child(row.imageInfoBox);
@@ -400,7 +442,7 @@ export function createEntryRow({ item, prefs, menu, getScrollView, handlers }) {
                 if (item.isImage)
                     handlers.onPreview(row, true);
                 else
-                    handlers.onQuickLook?.(row, true);
+                    handlers.onQuickLook(row, true);
                 return Clutter.EVENT_STOP;
             case Clutter.KEY_Delete:
                 handlers.onDelete(row, true);
@@ -437,21 +479,21 @@ export function createEntryRow({ item, prefs, menu, getScrollView, handlers }) {
     let focusIdleId = 0;
     for (const btn of actionButtons) {
         btn.connect('notify::hover', () => {
-            handlers.onHoverHint?.(btn.hover ? btn.accessible_name : '');
+            handlers.onHoverHint(btn.hover ? btn.accessible_name : '');
         });
         btn.connect('key-focus-in', () => {
             row._actionsHasFocus = true;
-            handlers.onHoverHint?.(btn.accessible_name);
+            handlers.onHoverHint(btn.accessible_name);
             syncRowActionsVisibility(row, row._prefs);
         });
         btn.connect('key-focus-out', () => {
-            handlers.onHoverHint?.('');
+            handlers.onHoverHint('');
             if (focusIdleId)
                 GLib.Source.remove(focusIdleId);
             focusIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                 focusIdleId = 0;
                 const focus = global.stage.key_focus;
-                row._actionsHasFocus = Boolean(focus && row.actionsBox?.contains(focus));
+                row._actionsHasFocus = Boolean(focus && row.actionsBox.contains(focus));
                 syncRowActionsVisibility(row, row._prefs);
                 return GLib.SOURCE_REMOVE;
             });
@@ -459,17 +501,35 @@ export function createEntryRow({ item, prefs, menu, getScrollView, handlers }) {
     }
 
     row.connect('destroy', () => {
+        if (row.dragHandle && row.dragHandle.hover)
+            setStageCursor(Meta.Cursor.DEFAULT);
         if (focusIdleId) {
             GLib.Source.remove(focusIdleId);
             focusIdleId = 0;
         }
     });
 
+    let lastInHandleZone = false;
+    if (item.pinned) {
+        row.actor.connect('motion-event', () => {
+            if (!row.hover || row._isDragging)
+                return Clutter.EVENT_PROPAGATE;
+            const inZone = isPointerInDragHandleZone(row);
+            if (inZone !== lastInHandleZone) {
+                lastInHandleZone = inZone;
+                syncRowActionsVisibility(row, row._prefs);
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
     row.connect('notify::hover', () => {
         if (!row.hover) {
+            lastInHandleZone = false;
             row._keyboardFocused = false;
             if (row.active)
                 row.active = false;
+        } else {
+            lastInHandleZone = isPointerInDragHandleZone(row);
         }
         syncRowActionsVisibility(row, row._prefs);
     });

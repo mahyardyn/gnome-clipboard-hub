@@ -15,8 +15,15 @@ export function boxLayoutProps(vertical = true) {
     return { vertical };
 }
 
-export function menuContainer(menu) {
-    return menu.box;
+export function setStageCursor(cursor) {
+    global.display.set_cursor(cursor);
+}
+
+export function closeMenu(menu, animate = true) {
+    if (SHELL_MAJOR >= 51)
+        menu.close({ animate });
+    else
+        menu.close(animate);
 }
 
 export function createNotificationSource(title, iconName) {

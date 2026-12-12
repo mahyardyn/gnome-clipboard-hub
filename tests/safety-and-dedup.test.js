@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('indicator.js uses safe deferred deletion without ModalDialog', () => {
     const indicator = fs.readFileSync(path.join(ROOT, 'src/ui/indicator.js'), 'utf8');

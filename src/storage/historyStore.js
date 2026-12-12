@@ -4,54 +4,40 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import { SchemaKey } from '../config/schemaKeys.js';
+import { reorderPinnedItems } from './pinnedOrder.js';
 
 const { EXISTS, IS_DIR } = GLib.FileTest;
 const { NONE, NOFOLLOW_SYMLINKS } = Gio.FileQueryInfoFlags;
 const { OVERWRITE } = Gio.FileCopyFlags;
 
+Gio._promisify(Gio.File.prototype, 'load_contents_async');
+Gio._promisify(Gio.File.prototype, 'query_info_async');
+Gio._promisify(Gio.File.prototype, 'move_async');
+Gio._promisify(Gio.File.prototype, 'replace_async');
+Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
+Gio._promisify(Gio.File.prototype, 'delete_async');
+Gio._promisify(Gio.FileEnumerator.prototype, 'next_files_async');
+Gio._promisify(Gio.OutputStream.prototype, 'write_bytes_async');
+Gio._promisify(Gio.OutputStream.prototype, 'close_async');
+
 function logStoreError(message, err) {
-    if (!err?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-        console.error(`Clipboard Hub: ${message}`, err);
+    if (err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+        return;
+    console.error(`Clipboard Hub: ${message}`, err);
 }
 
-function readFileBytes(file, cancellable = null) {
-    return new Promise((resolve, reject) => {
-        file.load_contents_async(cancellable, (obj, res) => {
-            try {
-                const [ok, bytes] = obj.load_contents_finish(res);
-                if (!ok)
-                    reject(new Error('Failed to read file'));
-                else
-                    resolve(bytes);
-            } catch (err) {
-                reject(err);
-            }
-        });
-    });
+async function readFileBytes(file, cancellable = null) {
+    // Gio._promisify strips the leading boolean status and resolves to [contents, etag].
+    const [bytes] = await file.load_contents_async(cancellable);
+    return bytes;
 }
 
 function statFile(file, attributes = '*', flags = NONE, cancellable = null) {
-    return new Promise((resolve, reject) => {
-        file.query_info_async(attributes, flags, GLib.PRIORITY_DEFAULT, cancellable, (obj, res) => {
-            try {
-                resolve(obj.query_info_finish(res));
-            } catch (err) {
-                reject(err);
-            }
-        });
-    });
+    return file.query_info_async(attributes, flags, GLib.PRIORITY_DEFAULT, cancellable);
 }
 
 function moveFile(source, destination, cancellable = null) {
-    return new Promise((resolve, reject) => {
-        source.move_async(destination, OVERWRITE, GLib.PRIORITY_DEFAULT, cancellable, null, (obj, res) => {
-            try {
-                resolve(obj.move_finish(res));
-            } catch (err) {
-                reject(err);
-            }
-        });
-    });
+    return source.move_async(destination, OVERWRITE, GLib.PRIORITY_DEFAULT, cancellable, null);
 }
 
 export class HistoryItem {
@@ -80,7 +66,7 @@ export class HistoryItem {
             if (!GLib.file_test(path, EXISTS))
                 return null;
 
-            const file = Gio.file_new_for_path(path);
+            const file = Gio.File.new_for_path(path);
             let contentType = null;
             try {
                 const info = await statFile(file, 'standard::content-type,time::modified', NONE, cancellable);
@@ -115,6 +101,10 @@ export class HistoryItem {
 
     get timestamp() {
         return this.#timestamp;
+    }
+
+    get id() {
+        return String(this.digest());
     }
 
     get mime() {
@@ -220,6 +210,16 @@ export class HistoryStore {
             this.#flushNext();
     }
 
+    reorderPinned(items, fromId, toIndex) {
+        const { items: nextItems, changed } = reorderPinnedItems(items, fromId, toIndex);
+        if (!changed)
+            return { items: nextItems, changed: false };
+
+        const persistPinnedOnly = this.settings.get_boolean(SchemaKey.PERSIST_PINNED_ONLY);
+        this.saveAll(persistPinnedOnly ? nextItems.filter(item => item.pinned) : nextItems);
+        return { items: nextItems, changed: true };
+    }
+
     #flushNext() {
         const payload = new GLib.Bytes(this.#queuedJson);
         this.#queuedJson = null;
@@ -227,7 +227,7 @@ export class HistoryStore {
 
         GLib.mkdir_with_parents(this.baseDir, 0o775);
 
-        const target = Gio.file_new_for_path(this.indexPath);
+        const target = Gio.File.new_for_path(this.indexPath);
         target.replace_contents_bytes_async(
             payload,
             null,
@@ -252,7 +252,7 @@ export class HistoryStore {
         if (!GLib.file_test(this.indexPath, EXISTS))
             return [];
 
-        const file = Gio.file_new_for_path(this.indexPath);
+        const file = Gio.File.new_for_path(this.indexPath);
         const maxMb = this.settings.get_int(SchemaKey.CACHE_MAX_MB);
 
         let oversized = false;
@@ -262,7 +262,7 @@ export class HistoryStore {
             const info = await statFile(file, 'standard::size', NONE, this.#cancellable);
             oversized = info.get_size() >= maxMb * 1024 * 1024;
             if (oversized) {
-                source = Gio.file_new_for_path(this.backupPath);
+                source = Gio.File.new_for_path(this.backupPath);
                 await moveFile(file, source, this.#cancellable);
             }
         } catch (err) {
@@ -289,7 +289,7 @@ export class HistoryStore {
                 logStoreError(`invalid history index, resetting: ${err.message}`, err);
                 if (!oversized) {
                     try {
-                        await moveFile(file, Gio.file_new_for_path(this.backupPath), this.#cancellable);
+                        await moveFile(file, Gio.File.new_for_path(this.backupPath), this.#cancellable);
                     } catch (backupErr) {
                         logStoreError('failed to back up history index', backupErr);
                     }
@@ -326,7 +326,7 @@ export class HistoryStore {
             : 'registry.txt';
 
         const rawBytes = await readFileBytes(
-            Gio.file_new_for_path(`${directory}/${indexName}`),
+            Gio.File.new_for_path(`${directory}/${indexName}`),
             this.#cancellable
         );
         const parsed = JSON.parse(new TextDecoder().decode(rawBytes));
@@ -335,7 +335,7 @@ export class HistoryStore {
 
         const safeRecords = [];
         for (const record of parsed) {
-            if (typeof record?.contents !== 'string')
+            if (!record || typeof record.contents !== 'string')
                 continue;
             if (HistoryItem.isTextMime(record.mimetype || 'text/plain')) {
                 safeRecords.push(record);
@@ -345,7 +345,7 @@ export class HistoryStore {
             record.contents = `${directory}/${GLib.path_get_basename(record.contents)}`;
             try {
                 const info = await statFile(
-                    Gio.file_new_for_path(record.contents),
+                    Gio.File.new_for_path(record.contents),
                     'standard::type',
                     NOFOLLOW_SYMLINKS,
                     this.#cancellable
@@ -384,7 +384,7 @@ export class HistoryStore {
         if (!GLib.file_test(path, EXISTS))
             await this.persistBlob(item);
 
-        const file = Gio.file_new_for_path(path);
+        const file = Gio.File.new_for_path(path);
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         return St.TextureCache.get_default().load_file_async(file, -1, -1, scale, 1.0);
     }
@@ -404,7 +404,7 @@ export class HistoryStore {
             const [format, w, h] = GdkPixbuf.Pixbuf.get_file_info(path);
             imgW = w || 0;
             imgH = h || 0;
-            formatName = format?.get_name()?.toUpperCase() || null;
+            formatName = format ? format.get_name().toUpperCase() : null;
         } catch {
             // Fall back to mime-derived label if header probe fails
         }
@@ -432,44 +432,16 @@ export class HistoryStore {
 
         const writePromise = (async () => {
             GLib.mkdir_with_parents(this.baseDir, 0o775);
-            const file = Gio.file_new_for_path(path);
-
-            await new Promise((resolve, reject) => {
-                file.replace_async(
-                    null,
-                    false,
-                    Gio.FileCreateFlags.NONE,
-                    GLib.PRIORITY_DEFAULT,
-                    this.#cancellable,
-                    (obj, res) => {
-                        try {
-                            const stream = obj.replace_finish(res);
-                            stream.write_bytes_async(
-                                item.toBytes(),
-                                GLib.PRIORITY_DEFAULT,
-                                this.#cancellable,
-                                (wObj, wRes) => {
-                                    try {
-                                        wObj.write_bytes_finish(wRes);
-                                        stream.close_async(GLib.PRIORITY_DEFAULT, this.#cancellable, (cObj, cRes) => {
-                                            try {
-                                                cObj.close_finish(cRes);
-                                            } catch {
-                                                // Ignore close errors after successful write
-                                            }
-                                            resolve();
-                                        });
-                                    } catch (err) {
-                                        reject(err);
-                                    }
-                                }
-                            );
-                        } catch (err) {
-                            reject(err);
-                        }
-                    }
-                );
-            });
+            const file = Gio.File.new_for_path(path);
+            const stream = await file.replace_async(
+                null,
+                false,
+                Gio.FileCreateFlags.NONE,
+                GLib.PRIORITY_DEFAULT,
+                this.#cancellable
+            );
+            await stream.write_bytes_async(item.toBytes(), GLib.PRIORITY_DEFAULT, this.#cancellable);
+            await stream.close_async(GLib.PRIORITY_DEFAULT, this.#cancellable);
         })().finally(() => this.#pendingBlobs.delete(path));
 
         this.#pendingBlobs.set(path, writePromise);
@@ -477,7 +449,7 @@ export class HistoryStore {
     }
 
     async removeBlob(item) {
-        const file = Gio.file_new_for_path(this.blobPath(item));
+        const file = Gio.File.new_for_path(this.blobPath(item));
         try {
             await file.delete_async(GLib.PRIORITY_DEFAULT, this.#cancellable);
         } catch (err) {
@@ -490,33 +462,16 @@ export class HistoryStore {
             return;
 
         try {
-            const dir = Gio.file_new_for_path(this.baseDir);
-            const iter = await new Promise((resolve, reject) => {
-                dir.enumerate_children_async(
-                    'standard::name',
-                    NONE,
-                    GLib.PRIORITY_DEFAULT,
-                    this.#cancellable,
-                    (obj, res) => {
-                        try {
-                            resolve(obj.enumerate_children_finish(res));
-                        } catch (err) {
-                            reject(err);
-                        }
-                    }
-                );
-            });
+            const dir = Gio.File.new_for_path(this.baseDir);
+            const iter = await dir.enumerate_children_async(
+                'standard::name',
+                NONE,
+                GLib.PRIORITY_DEFAULT,
+                this.#cancellable
+            );
 
             while (!this.#cancellable.is_cancelled()) {
-                const batch = await new Promise((resolve, reject) => {
-                    iter.next_files_async(20, GLib.PRIORITY_DEFAULT, this.#cancellable, (obj, res) => {
-                        try {
-                            resolve(obj.next_files_finish(res));
-                        } catch (err) {
-                            reject(err);
-                        }
-                    });
-                });
+                const batch = await iter.next_files_async(20, GLib.PRIORITY_DEFAULT, this.#cancellable);
                 if (batch.length === 0)
                     break;
 

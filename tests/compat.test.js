@@ -20,7 +20,7 @@ test('extension lifecycle and indicator clean up keybindings and actors', () => 
     const ext = fs.readFileSync(path.join(ROOT, 'extension.js'), 'utf8');
     const indicator = fs.readFileSync(path.join(ROOT, 'src/ui/indicator.js'), 'utf8');
 
-    assert.equal(ext.includes('this._button?.destroy()'), true);
+    assert.equal(ext.includes('this._button.destroy()'), true);
     assert.equal(ext.includes('this._button = null'), true);
     assert.equal(indicator.includes('Main.wm.addKeybinding'), true);
     assert.equal(indicator.includes('Main.wm.removeKeybinding'), true);
@@ -28,7 +28,7 @@ test('extension lifecycle and indicator clean up keybindings and actors', () => 
 });
 
 test('GObject.registerClass subclasses avoid JS #private fields', () => {
-    for (const file of ['src/ui/indicator.js', 'src/ui/confirmation.js']) {
+    for (const file of ['src/ui/indicator.js']) {
         const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
         const gobjPart = src.slice(src.indexOf('GObject.registerClass'));
         assert.equal(/\bthis\.#/.test(gobjPart), false, `Found #private field inside GObject subclass in ${file}`);

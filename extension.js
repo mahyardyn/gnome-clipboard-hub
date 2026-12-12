@@ -8,7 +8,7 @@ export default class ClipboardHubExtension extends Extension {
     enable() {
         const versionLabel = this.metadata['version-name']
             ? `v${this.metadata['version-name']}`
-            : `v${this.metadata.version}`;
+            : '';
         this._button = new HubPanelButton({
             clipboard: St.Clipboard.get_default(),
             settings: this.getSettings(),
@@ -21,7 +21,9 @@ export default class ClipboardHubExtension extends Extension {
     }
 
     disable() {
-        this._button?.destroy();
-        this._button = null;
+        if (this._button) {
+            this._button.destroy();
+            this._button = null;
+        }
     }
 }

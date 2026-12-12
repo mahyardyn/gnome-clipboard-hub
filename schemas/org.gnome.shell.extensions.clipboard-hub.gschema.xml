@@ -21,6 +21,12 @@
       <description>Display pinned entries below regular history entries instead of above.</description>
     </key>
 
+    <key name="enable-pinned-drag-drop" type="b">
+      <default>true</default>
+      <summary>Enable drag-and-drop reordering for pinned items</summary>
+      <description>Show a drag handle on pinned entries to reorder them in the menu.</description>
+    </key>
+
     <key name="enable-deletion" type="b">
       <default>true</default>
       <summary>Enable deletion of clipboard entries</summary>
