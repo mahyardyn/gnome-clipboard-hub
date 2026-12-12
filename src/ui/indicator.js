@@ -6,23 +6,25 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import { readPrefs } from '../config/prefsReader.js';
 import { SchemaKey } from '../config/schemaKeys.js';
 import {
     boxLayoutProps,
+    closeMenu,
     createNotification,
     createNotificationSource,
-    menuContainer,
     pushNotification,
     updateNotificationBody,
 } from '../platform/shellCompat.js';
 import { PasteSynthesizer } from '../platform/virtualPaste.js';
 import { HistoryItem, HistoryStore } from '../storage/historyStore.js';
+import { AutoClearController } from './autoClear.js';
+import { PinnedDragController } from './dragReorder.js';
 import {
     applyBidiAndEllipsize,
     createEntryRow,
@@ -34,7 +36,17 @@ import {
     syncRowTagPill,
 } from './entryRow.js';
 import { clearIconCache, createSymbolicIcon, getSymbolicGicon } from './icons.js';
-import { ImageLightbox, openEditPrompt, openQuickLook, openTagPrompt } from './itemDialogs.js';
+import { ImageLightbox, openEditPrompt, openQuickLook } from './itemDialogs.js';
+import {
+    buildEmptyState,
+    buildFilterEmptyState,
+    buildFilterRow,
+    buildFooterRow,
+    buildPrivateBanner,
+    buildSearchRow,
+    buildSectionHeader,
+} from './menuChrome.js';
+import { buildTagSheet } from './tagSheet.js';
 
 const CLIPBOARD = St.ClipboardType.CLIPBOARD;
 const PANEL_ICON = 'edit-paste-symbolic';
@@ -65,14 +77,13 @@ function formatPreviewText(text, maxChars) {
 export const HubPanelButton = GObject.registerClass({
     GTypeName: 'ClipboardHubPanelButton',
 }, class HubPanelButton extends PanelMenu.Button {
-    _init(ctx) {
-        super._init(0.0, 'ClipboardHub');
+    constructor(ctx) {
+        super(0.0, 'ClipboardHub');
 
         this._ctx = ctx;
         this._idleFooterText = ctx.versionLabel ?? '';
         this._store = new HistoryStore(ctx);
         this._paste = new PasteSynthesizer();
-        this._confirm = null;
         this._lightbox = new ImageLightbox();
         this._prefs = {};
         this._rows = [];
@@ -86,26 +97,86 @@ export const HubPanelButton = GObject.registerClass({
         this._promoteOnCloseId = 0;
         this._timers = new Set();
         this._cycleTimerId = 0;
-        this._cleanupTimerId = 0;
-        this._countdownTimerId = 0;
+        this._prefsDebounceId = 0;
         this._confirmTimerId = 0;
         this._shortcutKeys = [];
         this._settingsId = 0;
-        this._intervalMinutesId = 0;
-        this._intervalEnabledId = 0;
         this._selectionId = 0;
         this._selectionObj = null;
         this._menuOpenId = 0;
-        this._menuFocusId = 0;
         this._notifSource = null;
+        this._menuDragCaptureId = 0;
+
+        this._drag = new PinnedDragController({
+            getRows: () => this._rows,
+            setRows: nextRows => {
+                this._rows = nextRows;
+            },
+            getPinnedSection: () => this._pinnedSection,
+            getStore: () => this._store,
+            isEnabled: () => Boolean(this._prefs.enablePinnedDragDrop),
+            isMenuOpen: () => this.menu.isOpen,
+        });
+
+        this._autoClear = new AutoClearController({
+            settings: this._ctx.settings,
+            readPrefs: () => {
+                this._readPrefs();
+                return this._prefs;
+            },
+            onClear: () => this._clearHistory(true),
+            getControls: () => ({
+                resetTimerBtn: this._resetTimerBtn,
+                countdownLabel: this._countdownLabel,
+            }),
+        });
 
         this._pointerAnchor = new Clutter.Actor({ opacity: 0, width: 1, height: 1 });
         Main.uiGroup.add_child(this._pointerAnchor);
 
         this._menuOpenId = this.menu.connect('open-state-changed', (_menu, isOpen) => {
-            if (!isOpen)
+            if (!isOpen) {
+                this._drag.clear();
                 this.menu.sourceActor = this;
+                this._cancelInlineClear();
+                this._setHoverHint('');
+                return;
+            }
+
+            if (this._historyReady) {
+                if (!this._pendingFocusRow && this._activeFilter !== 'all')
+                    this._setActiveFilter('all');
+                this._cancelInlineClear();
+                this._setHoverHint('');
+                this._resetScroll();
+            }
+
+            this._after(50, () => {
+                if (!this.menu.isOpen || !this._historyReady)
+                    return;
+
+                if (this._pendingFocusRow) {
+                    const row = this._pendingFocusRow;
+                    this._pendingFocusRow = null;
+                    global.stage.set_key_focus(row.actor);
+                } else if (this._prefs.showSearch && this._rows.length > 0) {
+                    this._searchInput.set_text('');
+                    global.stage.set_key_focus(this._searchInput);
+                } else if (this._rows.length > 0) {
+                    const active = this._activeRow();
+                    if (active)
+                        global.stage.set_key_focus(active.actor);
+                } else if (this._prefs.showPrivateToggle && this._privateBtn) {
+                    global.stage.set_key_focus(this._privateBtn);
+                }
+            });
         });
+        // Listen on menu.actor (BoxPointer), not menu.box, so drag motion/release/Escape
+        // keep firing even when the pointer moves outside the inner content box.
+        this._menuDragCaptureId = this.menu.actor.connect(
+            'captured-event',
+            (_actor, event) => this._drag.handleCapturedEvent(event)
+        );
 
         this._buildPanelWidget();
         this._readPrefs();
@@ -121,19 +192,26 @@ export const HubPanelButton = GObject.registerClass({
 
             this._applyPanelLayout();
             this._attachSelectionWatcher();
-            this._initAutoClear();
+            this._autoClear.start();
             this._historyReady = true;
             this._processPendingImport();
         }).catch(err => this._logError('menu setup failed', err));
     }
 
     _logError(context, err) {
-        if (!err?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-            console.error(`Clipboard Hub: ${context}`, err);
+        if (err instanceof GLib.Error && err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+            return;
+        console.error(`Clipboard Hub: ${context}`, err);
     }
 
     destroy() {
         this._cancellable.cancel();
+        this._drag.destroy();
+        this._autoClear.destroy();
+        if (this._menuDragCaptureId) {
+            this.menu.actor.disconnect(this._menuDragCaptureId);
+            this._menuDragCaptureId = 0;
+        }
         this._detachPrefs();
         this._unregisterShortcuts();
         this._detachSelectionWatcher();
@@ -148,27 +226,28 @@ export const HubPanelButton = GObject.registerClass({
             this.menu.disconnect(this._menuOpenId);
             this._menuOpenId = 0;
         }
-        if (this._menuFocusId) {
-            this.menu.disconnect(this._menuFocusId);
-            this._menuFocusId = 0;
-        }
         if (this._promoteOnCloseId) {
             this.menu.disconnect(this._promoteOnCloseId);
             this._promoteOnCloseId = 0;
         }
 
-        this._pointerAnchor?.destroy();
-        this._pointerAnchor = null;
+        if (this._pointerAnchor) {
+            this._pointerAnchor.destroy();
+            this._pointerAnchor = null;
+        }
+        this._drag = null;
+        this._autoClear = null;
         this._lightbox = null;
-        this._confirm = null;
         this._paste = null;
         this._store = null;
         this._ctx = null;
         this._rows = [];
         this._pendingFocusRow = null;
         this._pendingPromote = [];
-        this._filterChips?.clear();
-        this._filterChips = null;
+        if (this._filterChips) {
+            this._filterChips.clear();
+            this._filterChips = null;
+        }
 
         for (const actor of [
             this._emptyBox,
@@ -210,18 +289,6 @@ export const HubPanelButton = GObject.registerClass({
         return id;
     }
 
-    _every(ms, fn) {
-        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-            if (this._cancellable.is_cancelled()) {
-                this._timers.delete(id);
-                return GLib.SOURCE_REMOVE;
-            }
-            return fn() ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
-        });
-        this._timers.add(id);
-        return id;
-    }
-
     _cancelTimer(id) {
         if (!id)
             return 0;
@@ -232,8 +299,7 @@ export const HubPanelButton = GObject.registerClass({
 
     _clearAllTimers() {
         this._cycleTimerId = 0;
-        this._cleanupTimerId = 0;
-        this._countdownTimerId = 0;
+        this._prefsDebounceId = 0;
         this._confirmTimerId = 0;
         for (const id of this._timers)
             GLib.Source.remove(id);
@@ -287,7 +353,9 @@ export const HubPanelButton = GObject.registerClass({
                     return;
                 icon.add_style_class_name('ch-panel-thumb');
                 icon.y_align = Clutter.ActorAlign.CENTER;
-                this._after(0, () => this._panelImage?.set_child(icon));
+                this._after(0, () => {
+                    this._panelImage.set_child(icon);
+                });
             }).catch(err => this._logError('failed to render panel preview', err));
         }
     }
@@ -300,7 +368,7 @@ export const HubPanelButton = GObject.registerClass({
         this._panelIcon.set_style('color: rgba(0, 0, 0, 0.9);');
         this._after(200, () => {
             this.set_style(null);
-            this._panelIcon?.set_style(null);
+            this._panelIcon.set_style(null);
         });
     }
 
@@ -311,133 +379,37 @@ export const HubPanelButton = GObject.registerClass({
         if (this._cancellable.is_cancelled())
             return;
 
-        menuContainer(this.menu).add_style_class_name('ch-popup-menu');
+        this.menu.box.add_style_class_name('ch-popup-menu');
         this._activeFilter = 'all';
         this._activeTagFilter = null;
         this._defaultHint = '';
 
-        this._privateBanner = new St.BoxLayout({
-            style_class: 'ch-private-banner',
-            x_expand: true,
-        });
-        const bannerBox = new St.BoxLayout({
-            style_class: 'ch-private-banner-box',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        bannerBox.add_child(new St.Label({
-            text: _('Private mode — clipboard tracking paused'),
-            style_class: 'ch-private-banner-text',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        this._privateBanner.add_child(bannerBox);
+        this._privateBanner = buildPrivateBanner();
 
-        this._searchRow = new St.BoxLayout({
-            style_class: 'ch-search-row',
-            x_expand: true,
-        });
-
-        this._searchShell = new St.BoxLayout({
-            style_class: 'ch-search-shell',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._searchShell.add_child(createSymbolicIcon('ch-search-symbolic', 'system-status-icon ch-search-icon', 14));
-
-        this._searchInput = new St.Entry({
-            name: 'clipboardHubSearch',
-            style_class: 'ch-search-entry',
-            can_focus: true,
-            hint_text: _('Search clipboard history...'),
-            track_hover: true,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const searchText = this._searchInput.get_clutter_text();
-        searchText.connect('text-changed', () => this._filterRows());
-        searchText.connect('key-focus-in', () => this._searchShell.add_style_class_name('ch-search-focused'));
-        searchText.connect('key-focus-out', () => this._searchShell.remove_style_class_name('ch-search-focused'));
-        searchText.connect('key-press-event', (_actor, event) => {
-            if (event.get_key_symbol() === Clutter.KEY_Escape && this._searchInput.get_text().length > 0) {
+        const search = buildSearchRow({
+            onTextChanged: () => this._filterRows(),
+            onClear: () => {
                 this._searchInput.set_text('');
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
+                global.stage.set_key_focus(this._searchInput);
+            },
+            onToggleCase: () => {
+                this._ctx.settings.set_boolean(SchemaKey.SEARCH_CASE_SENSITIVE, !this._prefs.caseSensitive);
+            },
+            onToggleRegex: () => {
+                this._ctx.settings.set_boolean(SchemaKey.SEARCH_USE_REGEX, !this._prefs.useRegex);
+            },
         });
-        this._searchShell.add_child(this._searchInput);
-
-        this._searchClearBtn = new St.Button({
-            style_class: 'ch-search-inline-btn',
-            can_focus: true,
-            accessible_name: _('Clear search'),
-            child: createSymbolicIcon('ch-close-symbolic', 'system-status-icon', 13),
-            visible: false,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._searchClearBtn.connect('clicked', () => {
-            this._searchInput.set_text('');
-            global.stage.set_key_focus(this._searchInput);
-        });
-        this._searchShell.add_child(this._searchClearBtn);
-
-        this._caseToggleBtn = new St.Button({
-            style_class: 'ch-search-toggle-btn',
-            can_focus: true,
-            toggle_mode: true,
-            accessible_name: _('Case-sensitive search'),
-            child: new St.Label({ text: 'Aa', y_align: Clutter.ActorAlign.CENTER }),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._caseToggleBtn.connect('clicked', () => {
-            this._ctx.settings.set_boolean(SchemaKey.SEARCH_CASE_SENSITIVE, !this._prefs.caseSensitive);
-        });
-        this._searchShell.add_child(this._caseToggleBtn);
-
-        this._regexToggleBtn = new St.Button({
-            style_class: 'ch-search-toggle-btn ch-search-regex-btn',
-            can_focus: true,
-            toggle_mode: true,
-            accessible_name: _('Regular expression search'),
-            child: new St.Label({ text: '.*', y_align: Clutter.ActorAlign.CENTER }),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._regexToggleBtn.connect('clicked', () => {
-            this._ctx.settings.set_boolean(SchemaKey.SEARCH_USE_REGEX, !this._prefs.useRegex);
-        });
-        this._searchShell.add_child(this._regexToggleBtn);
+        this._searchRow = search.searchRow;
+        this._searchShell = search.searchShell;
+        this._searchInput = search.searchInput;
+        this._searchClearBtn = search.searchClearBtn;
+        this._caseToggleBtn = search.caseToggleBtn;
+        this._regexToggleBtn = search.regexToggleBtn;
         this._syncSearchToggles();
 
-        this._searchRow.add_child(this._searchShell);
-
-        this._filterRow = new St.BoxLayout({
-            style_class: 'ch-filter-row',
-            x_expand: true,
-        });
-        const filterBox = new St.BoxLayout({
-            style_class: 'ch-filter-bar',
-            x_expand: true,
-        });
-        this._filterChips = new Map();
-        const chips = [
-            ['all', _('All')],
-            ['pinned', _('Pinned')],
-            ['images', _('Images')],
-            ['tags', _('Tags')],
-        ];
-        for (const [id, label] of chips) {
-            const chip = new St.Button({
-                label,
-                style_class: id === 'all' ? 'ch-filter-chip ch-filter-chip-active' : 'ch-filter-chip',
-                can_focus: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            chip.connect('clicked', () => this._setActiveFilter(id));
-            this._filterChips.set(id, chip);
-            filterBox.add_child(chip);
-        }
-        this._filterRow.add_child(filterBox);
+        const filters = buildFilterRow(id => this._setActiveFilter(id));
+        this._filterRow = filters.filterRow;
+        this._filterChips = filters.filterChips;
 
         this._tagSubRow = new St.BoxLayout({
             style_class: 'ch-tag-sub-row',
@@ -450,58 +422,13 @@ export const HubPanelButton = GObject.registerClass({
             x_expand: true,
         });
 
-        this._menuFocusId = this.menu.connect('open-state-changed', (_self, open) => {
-            if (open) {
-                if (!this._pendingFocusRow && this._activeFilter !== 'all')
-                    this._setActiveFilter('all');
-                this._cancelInlineClear();
-                this._setHoverHint('');
-                this._resetScroll();
-            } else {
-                this._cancelInlineClear();
-                this._setHoverHint('');
-            }
+        const pinnedHdr = buildSectionHeader(_('PINNED'));
+        this._pinnedHeader = pinnedHdr.header;
+        this._pinnedLabel = pinnedHdr.label;
 
-            this._after(50, () => {
-                if (!open || !this.menu.isOpen)
-                    return;
-
-                if (this._pendingFocusRow) {
-                    const row = this._pendingFocusRow;
-                    this._pendingFocusRow = null;
-                    global.stage.set_key_focus(row.actor);
-                } else if (this._prefs.showSearch && this._rows.length > 0) {
-                    this._searchInput.set_text('');
-                    global.stage.set_key_focus(this._searchInput);
-                } else if (this._rows.length > 0) {
-                    const active = this._activeRow();
-                    if (active)
-                        global.stage.set_key_focus(active.actor);
-                } else if (this._prefs.showPrivateToggle && this._privateBtn) {
-                    global.stage.set_key_focus(this._privateBtn);
-                }
-            });
-        });
-
-        this._pinnedHeader = new St.BoxLayout({
-            style_class: 'ch-section-header',
-            x_expand: true,
-        });
-        this._pinnedLabel = new St.Label({
-            text: _('PINNED'),
-            style_class: 'ch-section-title',
-        });
-        this._pinnedHeader.add_child(this._pinnedLabel);
-
-        this._recentHeader = new St.BoxLayout({
-            style_class: 'ch-section-header',
-            x_expand: true,
-        });
-        this._recentLabel = new St.Label({
-            text: _('RECENT'),
-            style_class: 'ch-section-title',
-        });
-        this._recentHeader.add_child(this._recentLabel);
+        const recentHdr = buildSectionHeader(_('RECENT'));
+        this._recentHeader = recentHdr.header;
+        this._recentLabel = recentHdr.label;
 
         this._pinnedSection = new PopupMenu.PopupMenuSection();
         this._pinnedSection.actor.add_style_class_name('ch-list-section');
@@ -560,203 +487,55 @@ export const HubPanelButton = GObject.registerClass({
             this._scrollContent.add_child(this._recentHeader);
             this._scrollContent.add_child(this._historySection.actor);
         }
-        menuContainer(this.menu).add_child(this._listScroll);
+        this.menu.box.add_child(this._listScroll);
 
-        this._filterEmptyRow = new St.BoxLayout({
-            style_class: 'ch-filter-empty-row',
-            x_expand: true,
-            y_expand: true,
-            visible: false,
-        });
-        const filterEmptyBox = new St.BoxLayout({
-            style_class: 'ch-filter-empty-box',
-            ...boxLayoutProps(true),
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        filterEmptyBox.add_child(new St.Icon({
-            icon_name: 'edit-find-symbolic',
-            style_class: 'system-status-icon ch-filter-empty-icon',
-            icon_size: 28,
-            x_align: Clutter.ActorAlign.CENTER,
-        }));
-        filterEmptyBox.add_child(new St.Label({
-            text: _('No matching entries'),
-            style_class: 'ch-filter-empty-title',
-            x_align: Clutter.ActorAlign.CENTER,
-        }));
-        this._filterEmptyRow.add_child(filterEmptyBox);
-        menuContainer(this.menu).add_child(this._filterEmptyRow);
+        this._filterEmptyRow = buildFilterEmptyState();
+        this.menu.box.add_child(this._filterEmptyRow);
 
-        this._footerRow = new St.BoxLayout({
-            style_class: 'ch-footer-row',
-            x_expand: true,
-        });
-        this._footerBar = new St.BoxLayout({
-            style_class: 'ch-footer-bar',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const footerBar = this._footerBar;
-
-        this._privateBtn = new St.Button({
-            style_class: 'ch-private-pill',
-            can_focus: true,
-            toggle_mode: true,
-            checked: this._privateMode,
-            accessible_name: _('Private mode'),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const privatePillBox = new St.BoxLayout({
-            style_class: 'ch-private-pill-box',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._privateIcon = createSymbolicIcon(
-            this._privateMode ? 'ch-private-symbolic' : 'ch-shield-symbolic',
-            'system-status-icon ch-footer-icon',
-            14
-        );
-        privatePillBox.add_child(this._privateIcon);
-        privatePillBox.add_child(new St.Label({
-            text: _('Private'),
-            style_class: 'ch-private-pill-label',
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        this._privateBtn.set_child(privatePillBox);
-        this._privateBtn.connect('clicked', () => this._onPrivateModeChanged());
-        footerBar.add_child(this._privateBtn);
-
-        this._hintLabel = new St.Label({
-            text: this._idleFooterText,
-            style_class: 'ch-footer-hint',
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        footerBar.add_child(this._hintLabel);
-
-        this._countdownLabel = new St.Label({
-            text: '',
-            style_class: 'ch-countdown-pill',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._resetTimerBtn = new St.Button({
-            style_class: 'ch-footer-btn',
-            can_focus: true,
-            accessible_name: _('Reset timer'),
-            child: createSymbolicIcon('ch-refresh-symbolic', 'system-status-icon', 14),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._resetTimerBtn.connect('clicked', () => this._scheduleNextCleanup());
-
-        this._prefsBtn = new St.Button({
-            style_class: 'ch-footer-btn',
-            can_focus: true,
-            accessible_name: _('Settings'),
-            child: createSymbolicIcon('ch-settings-symbolic', 'system-status-icon', 15),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._prefsBtn.connect('clicked', () => {
-            Promise.resolve(this._ctx.openPreferences())
-                .catch(err => this._logError('failed to open preferences', err));
-            this.menu.close();
-        });
-
-        this._clearBtn = new St.Button({
-            style_class: 'ch-footer-btn ch-footer-btn-danger',
-            can_focus: true,
-            accessible_name: _('Clear history'),
-            child: createSymbolicIcon('ch-trash-symbolic', 'system-status-icon', 15),
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._clearBtn.connect('clicked', () => this._requestClearAll(true));
-
-        const wireFooterHint = btn => {
-            btn.connect('notify::hover', () => this._setHoverHint(btn.hover ? btn.accessible_name : ''));
-            btn.connect('key-focus-in', () => this._setHoverHint(btn.accessible_name));
-            btn.connect('key-focus-out', () => this._setHoverHint(''));
-        };
-        wireFooterHint(this._resetTimerBtn);
-        wireFooterHint(this._prefsBtn);
-        wireFooterHint(this._clearBtn);
-
-        footerBar.add_child(this._countdownLabel);
-        footerBar.add_child(this._resetTimerBtn);
-        footerBar.add_child(this._prefsBtn);
-        footerBar.add_child(this._clearBtn);
-        this._footerRow.add_child(footerBar);
-
-        this._confirmBar = new St.BoxLayout({
-            style_class: 'ch-confirm-bar',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-            visible: false,
-        });
-        this._confirmLabel = new St.Label({
-            text: _('Clear unpinned history?'),
-            style_class: 'ch-confirm-label',
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const cancelClearBtn = new St.Button({
-            label: _('Cancel'),
-            style_class: 'ch-confirm-btn',
-            can_focus: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        cancelClearBtn.connect('clicked', () => this._cancelInlineClear());
-        const doClearBtn = new St.Button({
-            label: _('Clear'),
-            style_class: 'ch-confirm-btn ch-confirm-btn-danger',
-            can_focus: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        doClearBtn.connect('clicked', () => {
-            if (this._clearingHistory)
-                return;
-            this._clearingHistory = true;
-            doClearBtn.reactive = false;
-            if (this._searchInput?.mapped && this._searchInput?.reactive)
-                global.stage.set_key_focus(this._searchInput);
-            else if (this._listScroll?.mapped && this._listScroll?.reactive)
-                global.stage.set_key_focus(this._listScroll);
-            this._cancelInlineClear();
-            this._idle(() => {
-                try {
+        const footer = buildFooterRow({
+            privateMode: this._privateMode,
+            idleFooterText: this._idleFooterText,
+            onTogglePrivate: () => this._onPrivateModeChanged(),
+            onResetTimer: () => this._autoClear.scheduleNext(),
+            onOpenPrefs: () => {
+                this._ctx.openPreferences();
+                this.menu.close();
+            },
+            onRequestClear: () => this._requestClearAll(),
+            onCancelClear: () => this._cancelInlineClear(),
+            onConfirmClear: doClearBtn => {
+                if (this._clearingHistory)
+                    return;
+                this._clearingHistory = true;
+                doClearBtn.reactive = false;
+                if (this._searchInput.mapped && this._searchInput.reactive)
+                    global.stage.set_key_focus(this._searchInput);
+                else if (this._listScroll.mapped && this._listScroll.reactive)
+                    global.stage.set_key_focus(this._listScroll);
+                this._cancelInlineClear();
+                this._idle(() => {
                     this._clearHistory(false);
-                } finally {
                     this._clearingHistory = false;
-                    if (doClearBtn && !doClearBtn.is_finalized?.())
-                        doClearBtn.reactive = true;
-                }
-            });
+                    doClearBtn.reactive = true;
+                });
+            },
+            onHoverHint: text => this._setHoverHint(text),
         });
-        this._confirmBar.add_child(this._confirmLabel);
-        this._confirmBar.add_child(cancelClearBtn);
-        this._confirmBar.add_child(doClearBtn);
-        this._footerRow.add_child(this._confirmBar);
+        this._footerRow = footer.footerRow;
+        this._footerBar = footer.footerBar;
+        this._privateBtn = footer.privateBtn;
+        this._privateIcon = footer.privateIcon;
+        this._hintLabel = footer.hintLabel;
+        this._countdownLabel = footer.countdownLabel;
+        this._resetTimerBtn = footer.resetTimerBtn;
+        this._prefsBtn = footer.prefsBtn;
+        this._clearBtn = footer.clearBtn;
+        this._confirmBar = footer.confirmBar;
+        this._confirmLabel = footer.confirmLabel;
 
-        menuContainer(this.menu).add_child(this._footerRow);
+        this.menu.box.add_child(this._footerRow);
 
-        this._emptyBox = new St.BoxLayout({
-            style_class: 'ch-empty-state',
-            y_expand: true,
-            ...boxLayoutProps(true),
-        });
-        const emptyIcon = createSymbolicIcon('ch-clipboard-symbolic', 'system-status-icon ch-empty-icon', 48);
-        emptyIcon.x_align = Clutter.ActorAlign.CENTER;
-        this._emptyBox.add_child(emptyIcon);
-        this._emptyBox.add_child(new St.Label({
-            text: _('Clipboard is empty'),
-            style_class: 'ch-empty-title',
-            x_align: Clutter.ActorAlign.CENTER,
-        }));
-        this._emptyBox.add_child(new St.Label({
-            text: _('Copied text and images will appear here'),
-            style_class: 'ch-empty-subtitle',
-            x_align: Clutter.ActorAlign.CENTER,
-        }));
+        this._emptyBox = buildEmptyState();
 
         items.forEach(item => this._insertRow(item));
         if (this._rows.length > 0)
@@ -766,7 +545,9 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _scrollAdjustment() {
-        return this._listScroll?.vadjustment ?? this._listScroll?.vscroll?.adjustment ?? null;
+        if (!this._listScroll)
+            return null;
+        return this._listScroll.vadjustment ?? this._listScroll.vscroll.adjustment;
     }
 
     _resetScroll() {
@@ -904,30 +685,11 @@ export const HubPanelButton = GObject.registerClass({
             this._setActiveFilter('all');
     }
 
-    _hideChrome() {
-        if (this._cancellable.is_cancelled())
-            return;
-
-        const container = menuContainer(this.menu);
-        for (const actor of [
-            this._privateBanner,
-            this._searchRow,
-            this._filterRow,
-            this._tagSubRow,
-            this._headerDivider,
-            this._historyDivider,
-            this._emptyBox,
-        ]) {
-            if (actor && container.contains(actor))
-                container.remove_child(actor);
-        }
-    }
-
     _syncMenuVisibility(preserveScroll = false) {
         if (this._cancellable.is_cancelled())
             return;
 
-        const container = menuContainer(this.menu);
+        const container = this.menu.box;
         const hasItems = this._rows.length > 0;
 
         if (hasItems && container.contains(this._emptyBox))
@@ -1078,11 +840,11 @@ export const HubPanelButton = GObject.registerClass({
                 this._listScroll.visible = !showEmptyFilter;
             if (this._pinnedHeader)
                 this._pinnedHeader.visible = !showEmptyFilter && showHeaders;
-            if (this._pinnedSection?.actor)
+            if (this._pinnedSection)
                 this._pinnedSection.actor.visible = !showEmptyFilter && hasVisiblePinned;
             if (this._recentHeader)
                 this._recentHeader.visible = !showEmptyFilter && showHeaders;
-            if (this._historySection?.actor)
+            if (this._historySection)
                 this._historySection.actor.visible = !showEmptyFilter && hasVisibleHistory;
             if (this._pinnedLabel)
                 this._pinnedLabel.set_text(_('PINNED'));
@@ -1108,7 +870,7 @@ export const HubPanelButton = GObject.registerClass({
                 if (this._cancellable.is_cancelled() || !row.thumbFrame)
                     return;
 
-                if (thumb?.path && GLib.file_test(thumb.path, GLib.FileTest.EXISTS)) {
+                if (thumb && thumb.path && GLib.file_test(thumb.path, GLib.FileTest.EXISTS)) {
                     const uri = GLib.filename_to_uri(thumb.path, null);
                     row.thumbFrame.set_child(null);
                     row.thumbFrame.set_style(
@@ -1123,23 +885,27 @@ export const HubPanelButton = GObject.registerClass({
                     }));
                 }
 
-                const formatLabel = thumb?.formatName || formatImageMime(item.mime);
-                const sizeLabel = formatByteSize(thumb?.bytesSize);
+                const formatLabel = (thumb && thumb.formatName) || formatImageMime(item.mime);
+                const sizeLabel = thumb ? formatByteSize(thumb.bytesSize) : '';
                 const timeLabel = formatRelativeTime(item.timestamp);
-                const titleText = thumb?.width > 0 && thumb?.height > 0
+                const titleText = thumb && thumb.width > 0 && thumb.height > 0
                     ? `${thumb.width} × ${thumb.height}`
                     : formatLabel;
                 const metaParts = [formatLabel, sizeLabel, timeLabel].filter(Boolean);
-                row.imageTitle?.set_text(titleText);
-                row.imageMeta?.set_text(metaParts.join(' • '));
+                if (row.imageTitle)
+                    row.imageTitle.set_text(titleText);
+                if (row.imageMeta)
+                    row.imageMeta.set_text(metaParts.join(' • '));
             }).catch(err => {
                 this._logError('failed to render row thumbnail', err);
-                row.thumbFrame?.set_style(null);
-                row.thumbFrame?.set_child(new St.Icon({
-                    icon_name: 'image-x-generic-symbolic',
-                    style_class: 'system-status-icon ch-thumb-fallback',
-                    icon_size: 18,
-                }));
+                if (row.thumbFrame) {
+                    row.thumbFrame.set_style(null);
+                    row.thumbFrame.set_child(new St.Icon({
+                        icon_name: 'image-x-generic-symbolic',
+                        style_class: 'system-status-icon ch-thumb-fallback',
+                        icon_size: 18,
+                    }));
+                }
             });
         }
     }
@@ -1147,7 +913,8 @@ export const HubPanelButton = GObject.registerClass({
     _focusAdjacentRow(row) {
         const idx = this._rows.indexOf(row);
         if (this._rows.length <= 1) {
-            this._privateBtn?.grab_key_focus();
+            if (this._privateBtn)
+                this._privateBtn.grab_key_focus();
             return;
         }
 
@@ -1159,7 +926,7 @@ export const HubPanelButton = GObject.registerClass({
         }
 
         const next = this._rows[idx + 1];
-        if (next?.actor.visible)
+        if (next && next.actor.visible)
             next.actor.grab_key_focus();
         else if (this._privateBtn)
             this._privateBtn.grab_key_focus();
@@ -1257,133 +1024,40 @@ export const HubPanelButton = GObject.registerClass({
             this._tagSheet.destroy();
             this._tagSheet = null;
         }
-        if (this._listScroll && !this._listScroll.is_finalized?.())
+        if (this._listScroll)
             this._listScroll.visible = true;
         this._syncMenuVisibility();
-        if (focusRow && !focusRow.is_finalized?.() && focusRow.actor?.mapped && focusRow.actor?.reactive)
+        if (focusRow && focusRow.actor.mapped && focusRow.actor.reactive)
             global.stage.set_key_focus(focusRow.actor);
-        else if (this._searchInput?.mapped && this._searchInput?.reactive)
+        else if (this._searchInput.mapped && this._searchInput.reactive)
             global.stage.set_key_focus(this._searchInput);
     }
 
     _openTagSheet(target) {
-        if (!target || target.is_finalized?.())
+        if (!target)
             return;
         this._closeTagSheet(null);
 
-        const sheet = new St.BoxLayout({
-            ...boxLayoutProps(true),
-            style_class: 'ch-tag-sheet',
-            x_expand: true,
-            y_expand: true,
-        });
-        this._tagSheet = sheet;
+        const existingTags = Array.from(new Set(
+            this._rows.map(r => (r.item.tag ? r.item.tag.trim() : '')).filter(Boolean)
+        )).sort((a, b) => a.localeCompare(b));
 
-        const title = new St.Label({
-            text: _('Edit tag'),
-            style_class: 'ch-tag-sheet-title',
-        });
-        sheet.add_child(title);
-
-        const entry = new St.Entry({
-            text: target.item.tag ?? '',
-            hint_text: _('Enter tag name...'),
-            style_class: 'ch-search-entry ch-tag-entry',
-            can_focus: true,
-            x_expand: true,
-        });
-        sheet.add_child(entry);
-
-        const chipsWrap = new St.BoxLayout({
-            style_class: 'ch-tag-chips-row',
-            x_expand: true,
-        });
-        sheet.add_child(chipsWrap);
-
-        const saveTag = (value = entry.get_text()) => {
-            const nextTag = (value ?? '').trim();
-            if (target && !target.is_finalized?.()) {
+        const { sheet, entry } = buildTagSheet({
+            initialTag: target.item.tag,
+            existingTags,
+            onSave: nextTag => {
                 target.item.tag = nextTag;
                 syncRowTagPill(target);
                 this._persistRows();
-            }
-            this._closeTagSheet(target);
-        };
-
-        const existingTags = Array.from(new Set(
-            this._rows.map(r => r.item.tag?.trim()).filter(Boolean)
-        )).sort((a, b) => a.localeCompare(b));
-
-        const renderChips = () => {
-            chipsWrap.destroy_all_children();
-            const q = entry.get_text().trim().toLowerCase();
-            const filtered = q ? existingTags.filter(t => t.toLowerCase().includes(q)) : existingTags;
-            chipsWrap.visible = filtered.length > 0;
-            for (const tag of filtered.slice(0, 12)) {
-                const chip = new St.Button({
-                    label: tag,
-                    style_class: 'ch-filter-chip',
-                    can_focus: true,
-                });
-                chip.connect('clicked', () => saveTag(tag));
-                chipsWrap.add_child(chip);
-            }
-        };
-        renderChips();
-
-        entry.clutter_text.connect('text-changed', renderChips);
-        entry.clutter_text.connect('activate', () => saveTag());
-        entry.clutter_text.connect('key-press-event', (_actor, event) => {
-            const sym = event.get_key_symbol();
-            if (sym === Clutter.KEY_Return || sym === Clutter.KEY_KP_Enter) {
-                saveTag();
-                return Clutter.EVENT_STOP;
-            }
-            if (sym === Clutter.KEY_Escape) {
                 this._closeTagSheet(target);
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
+            },
+            onCancel: () => this._closeTagSheet(target),
         });
-
-        const actions = new St.BoxLayout({
-            style_class: 'ch-tag-sheet-actions',
-            x_expand: true,
-        });
-
-        if (target.item.tag) {
-            const removeBtn = new St.Button({
-                label: _('Remove'),
-                style_class: 'ch-confirm-btn ch-confirm-btn-danger',
-                can_focus: true,
-            });
-            removeBtn.connect('clicked', () => saveTag(''));
-            actions.add_child(removeBtn);
-        }
-
-        actions.add_child(new St.Widget({ x_expand: true }));
-
-        const cancelBtn = new St.Button({
-            label: _('Cancel'),
-            style_class: 'ch-confirm-btn',
-            can_focus: true,
-        });
-        cancelBtn.connect('clicked', () => this._closeTagSheet(target));
-        actions.add_child(cancelBtn);
-
-        const saveBtn = new St.Button({
-            label: _('Save'),
-            style_class: 'ch-confirm-btn ch-tag-save-btn',
-            can_focus: true,
-        });
-        saveBtn.connect('clicked', () => saveTag());
-        actions.add_child(saveBtn);
-
-        sheet.add_child(actions);
+        this._tagSheet = sheet;
 
         if (this._listScroll)
             this._listScroll.visible = false;
-        const container = menuContainer(this.menu);
+        const container = this.menu.box;
         const idx = this._listScroll ? container.get_children().indexOf(this._listScroll) : -1;
         if (idx >= 0)
             container.insert_child_at_index(sheet, idx);
@@ -1391,7 +1065,7 @@ export const HubPanelButton = GObject.registerClass({
             container.add_child(sheet);
 
         this._idle(() => {
-            if (!sheet.is_finalized?.() && entry.clutter_text?.mapped) {
+            if (this._tagSheet === sheet && entry.clutter_text.mapped) {
                 global.stage.set_key_focus(entry.clutter_text);
                 const len = entry.get_text().length;
                 if (len > 0)
@@ -1401,13 +1075,13 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _togglePin(row) {
-        if (!row || row.is_finalized?.() || row._togglingPin || row._deleting)
+        if (!row || row._togglingPin || row._deleting)
             return;
         row._togglingPin = true;
-        row.remove_all_transitions?.();
-        row.actionsBox?.remove_all_transitions?.();
+        row.remove_all_transitions();
+        row.actionsBox.remove_all_transitions();
         this._idle(() => {
-            if (!row || row.is_finalized?.())
+            if (!this._rows.includes(row))
                 return;
             row._togglingPin = false;
             row.item.pinned = !row.item.pinned;
@@ -1420,7 +1094,7 @@ export const HubPanelButton = GObject.registerClass({
     _moveFocusAwayFromRow(row, focusNext) {
         const focus = global.stage.key_focus;
         const focusInRow = Boolean(
-            focus && (focus === row || focus === row.actor || row.contains(focus) || row.actor?.contains(focus))
+            focus && (focus === row || focus === row.actor || row.contains(focus) || row.actor.contains(focus))
         );
         if (!focusInRow)
             return;
@@ -1436,34 +1110,33 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _resetRowDeleteConfirm(row) {
-        if (!row || row.is_finalized?.())
+        if (!row)
             return;
         row._confirmTimerId = this._cancelTimer(row._confirmTimerId);
         row._confirmingDelete = false;
-        if (row.deleteBtn && !row.deleteBtn.is_finalized?.()) {
+        if (row.deleteBtn) {
             row.deleteBtn.remove_style_class_name('ch-confirm-pill-btn');
             const icon = row.deleteBtn.get_child();
             if (icon && row._deleteIconName)
                 icon.icon_name = row._deleteIconName;
         }
-        this._hintLabel?.set_text(this._idleFooterText);
+        if (this._hintLabel)
+            this._hintLabel.set_text(this._idleFooterText);
     }
 
     _deleteRow(row, focusNext) {
-        if (!row || row.is_finalized?.() || row._deleting)
+        if (!row || row._deleting)
             return;
 
         if (row.item.pinned && this._prefs.confirmPinnedDelete && !row._confirmingDelete) {
             row._confirmingDelete = true;
-            if (row.deleteBtn && !row.deleteBtn.is_finalized?.()) {
-                const icon = row.deleteBtn.get_child();
-                if (icon) {
-                    row._deleteIconName = icon.icon_name || 'user-trash-symbolic';
-                    icon.icon_name = 'object-select-symbolic';
-                }
-                row.deleteBtn.add_style_class_name('ch-confirm-pill-btn');
+            const icon = row.deleteBtn.get_child();
+            if (icon) {
+                row._deleteIconName = icon.icon_name || 'user-trash-symbolic';
+                icon.icon_name = 'object-select-symbolic';
             }
-            this._hintLabel?.set_text(_('Click ✓ to delete pinned'));
+            row.deleteBtn.add_style_class_name('ch-confirm-pill-btn');
+            this._hintLabel.set_text(_('Click ✓ to delete pinned'));
             row._confirmTimerId = this._cancelTimer(row._confirmTimerId);
             row._confirmTimerId = this._after(3000, () => this._resetRowDeleteConfirm(row));
             return;
@@ -1471,32 +1144,28 @@ export const HubPanelButton = GObject.registerClass({
 
         row._confirmTimerId = this._cancelTimer(row._confirmTimerId);
         row._confirmingDelete = false;
-        this._hintLabel?.set_text(this._idleFooterText);
+        this._hintLabel.set_text(this._idleFooterText);
         row._deleting = true;
-        if (row.deleteBtn && !row.deleteBtn.is_finalized?.())
-            row.deleteBtn.reactive = false;
-        row.remove_all_transitions?.();
-        row.actionsBox?.remove_all_transitions?.();
+        row.deleteBtn.reactive = false;
+        row.remove_all_transitions();
+        row.actionsBox.remove_all_transitions();
         this._moveFocusAwayFromRow(row, focusNext);
 
         this._idle(() => {
-            if (!row || row.is_finalized?.())
+            if (!this._rows.includes(row))
                 return;
             this._removeRow(row, true);
         });
     }
 
-    _requestClearAll(_inline = false) {
+    _requestClearAll() {
         if (!this._prefs.confirmClear) {
             if (this._clearingHistory)
                 return;
             this._clearingHistory = true;
             this._idle(() => {
-                try {
-                    this._clearHistory(false);
-                } finally {
-                    this._clearingHistory = false;
-                }
+                this._clearHistory(false);
+                this._clearingHistory = false;
             });
             return;
         }
@@ -1553,9 +1222,9 @@ export const HubPanelButton = GObject.registerClass({
 
         this._persistRows();
         this._syncMenuVisibility(true);
-        if (savedScroll !== null && adj && !adj.is_finalized?.()) {
+        if (savedScroll !== null && adj) {
             this._idle(() => {
-                if (adj && !adj.is_finalized?.())
+                if (this._listScroll)
                     adj.value = Math.min(savedScroll, Math.max(0, adj.upper - adj.page_size));
             });
         }
@@ -1592,29 +1261,27 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _reorderPinnedSection() {
-        if (!this._scrollContent || this._scrollContent.is_finalized?.())
+        if (!this._scrollContent)
             return;
 
         const children = [
             this._pinnedHeader,
-            this._pinnedSection?.actor,
+            this._pinnedSection.actor,
             this._pinnedDivider,
             this._recentHeader,
-            this._historySection?.actor,
+            this._historySection.actor,
         ];
         for (const child of children) {
-            if (child && this._scrollContent.contains(child))
+            if (this._scrollContent.contains(child))
                 this._scrollContent.remove_child(child);
         }
 
         const ordered = this._prefs.pinnedAtBottom
-            ? [this._recentHeader, this._historySection?.actor, this._pinnedDivider, this._pinnedHeader, this._pinnedSection?.actor]
-            : [this._pinnedHeader, this._pinnedSection?.actor, this._pinnedDivider, this._recentHeader, this._historySection?.actor];
+            ? [this._recentHeader, this._historySection.actor, this._pinnedDivider, this._pinnedHeader, this._pinnedSection.actor]
+            : [this._pinnedHeader, this._pinnedSection.actor, this._pinnedDivider, this._recentHeader, this._historySection.actor];
 
-        for (const child of ordered) {
-            if (child)
-                this._scrollContent.add_child(child);
-        }
+        for (const child of ordered)
+            this._scrollContent.add_child(child);
         this._syncMenuVisibility(true);
     }
 
@@ -1622,7 +1289,7 @@ export const HubPanelButton = GObject.registerClass({
         this._markSelected(row, writeToClipboard);
         if (this._prefs.pasteImmediately && this._prefs.promoteOnSelect && !row.item.pinned)
             this._promoteWhenClosed(row);
-        row.menu.close(this._prefs.pasteImmediately ? BoxPointer.PopupAnimation.NONE : BoxPointer.PopupAnimation.FULL);
+        closeMenu(row.menu, !this._prefs.pasteImmediately);
     }
 
     async _processPendingImport() {
@@ -1691,7 +1358,7 @@ export const HubPanelButton = GObject.registerClass({
             return;
 
         const focused = Shell.Global.get().display.focusWindow;
-        const wmClass = focused?.get_wm_class();
+        const wmClass = focused ? focused.get_wm_class() : null;
         if (wmClass && this._prefs.ignoredApps.includes(wmClass))
             return;
 
@@ -1740,7 +1407,7 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _promoteWhenClosed(row) {
-        if (!this.menu.isOpen && !menuContainer(this.menu).visible) {
+        if (!this.menu.isOpen && !this.menu.box.visible) {
             this._promoteRow(row);
             return;
         }
@@ -1771,127 +1438,11 @@ export const HubPanelButton = GObject.registerClass({
         return this._historySection._getMenuItems().concat(this._pinnedSection._getMenuItems());
     }
 
-    _initAutoClear() {
-        this._readPrefs();
-        const { settings } = this._ctx;
-
-        if (this._intervalMinutesId) {
-            settings.disconnect(this._intervalMinutesId);
-            this._intervalMinutesId = 0;
-        }
-        if (this._intervalEnabledId) {
-            settings.disconnect(this._intervalEnabledId);
-            this._intervalEnabledId = 0;
-        }
-        this._cleanupTimerId = this._cancelTimer(this._cleanupTimerId);
-
-        this._intervalMinutesId = settings.connect(
-            `changed::${SchemaKey.AUTO_CLEAR_MINUTES}`,
-            (_s, key) => this._onAutoClearSettingChanged(key)
-        );
-        this._intervalEnabledId = settings.connect(
-            `changed::${SchemaKey.AUTO_CLEAR_ENABLED}`,
-            (_s, key) => this._onAutoClearSettingChanged(key)
-        );
-
-        if (!this._prefs.autoClearEnabled) {
-            this._refreshCountdown();
-            return;
-        }
-
-        const nowSec = Math.ceil(Date.now() / 1000);
-        if (this._prefs.nextAutoClear === -1) {
-            this._scheduleNextCleanup();
-        } else if (this._prefs.nextAutoClear < nowSec) {
-            this._clearHistory(true);
-            this._scheduleNextCleanup();
-        } else {
-            this._countdownTimerId = this._cancelTimer(this._countdownTimerId);
-            const delayMs = (this._prefs.nextAutoClear - nowSec) * 1000;
-            this._cleanupTimerId = this._after(delayMs, () => {
-                this._clearHistory(true);
-                this._scheduleNextCleanup();
-            });
-            this._countdownTimerId = this._every(1000, () => {
-                this._refreshCountdown();
-                return true;
-            });
-        }
-    }
-
-    _onAutoClearSettingChanged(key) {
-        this._readPrefs();
-        if (key === SchemaKey.AUTO_CLEAR_MINUTES) {
-            this._scheduleNextCleanup();
-        } else if (key === SchemaKey.AUTO_CLEAR_ENABLED) {
-            this._stopAutoClear();
-            if (this._prefs.autoClearEnabled)
-                this._initAutoClear();
-        }
-    }
-
-    _scheduleNextCleanup() {
-        this._readPrefs();
-        this._countdownTimerId = this._cancelTimer(this._countdownTimerId);
-        this._cleanupTimerId = this._cancelTimer(this._cleanupTimerId);
-
-        if (!this._prefs.autoClearEnabled) {
-            this._stopAutoClear();
-            return;
-        }
-
-        const nowSec = Math.ceil(Date.now() / 1000);
-        const targetSec = nowSec + this._prefs.autoClearMinutes * 60;
-        this._ctx.settings.set_int(SchemaKey.NEXT_AUTO_CLEAR_EPOCH, targetSec);
-        this._prefs.nextAutoClear = targetSec;
-
-        this._refreshCountdown();
-        this._countdownTimerId = this._every(1000, () => {
-            this._refreshCountdown();
-            return true;
-        });
-        this._cleanupTimerId = this._after((targetSec - nowSec) * 1000, () => {
-            this._clearHistory(true);
-            this._scheduleNextCleanup();
-        });
-    }
-
-    _stopAutoClear() {
-        this._cleanupTimerId = this._cancelTimer(this._cleanupTimerId);
-        this._countdownTimerId = this._cancelTimer(this._countdownTimerId);
-        this._refreshCountdown();
-        this._ctx.settings.set_int(SchemaKey.NEXT_AUTO_CLEAR_EPOCH, -1);
-    }
-
-    _refreshCountdown() {
-        this._readPrefs();
-        const active = this._prefs.autoClearEnabled;
-        this._resetTimerBtn.visible = active;
-        this._countdownLabel.visible = active;
-        if (!active)
-            return;
-
-        const remaining = this._prefs.nextAutoClear - Math.ceil(Date.now() / 1000);
-        if (remaining <= 0) {
-            this._countdownLabel.set_text('');
-            return;
-        }
-
-        const h = Math.floor(remaining / 3600);
-        const m = Math.floor((remaining % 3600) / 60);
-        const s = Math.floor(remaining % 60);
-        const parts = [];
-        if (h > 0)
-            parts.push(`${h}h`);
-        if (m > 0)
-            parts.push(`${m}m`);
-        parts.push(`${s}s`);
-        this._countdownLabel.set_text(parts.join(' '));
-    }
-
     _destroyNotifSource() {
-        this._notifSource?.destroy();
-        this._notifSource = null;
+        if (this._notifSource) {
+            this._notifSource.destroy();
+            this._notifSource = null;
+        }
     }
 
     _undoLatestCopy() {
@@ -1909,7 +1460,10 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _notify(message, customize = null) {
-        const dnd = !Main.panel.statusArea.dateMenu?._indicator?._settings?.get_boolean('show-banners');
+        const dateMenu = Main.panel.statusArea.dateMenu;
+        const dnd = dateMenu && dateMenu._indicator && dateMenu._indicator._settings
+            ? !dateMenu._indicator._settings.get_boolean('show-banners')
+            : false;
         if (this._privateMode || dnd)
             return;
 
@@ -1929,7 +1483,8 @@ export const HubPanelButton = GObject.registerClass({
             updateNotificationBody(notif, 'Clipboard Hub', message);
         }
 
-        customize?.(notif);
+        if (customize)
+            customize(notif);
         pushNotification(this._notifSource, notif);
     }
 
@@ -1972,122 +1527,80 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _readPrefs() {
-        const s = this._ctx.settings;
-        this._prefs = {
-            historyLimit: s.get_int(SchemaKey.HISTORY_LIMIT),
-            menuPreviewChars: s.get_int(SchemaKey.MENU_PREVIEW_CHARS),
-            persistPinnedOnly: s.get_boolean(SchemaKey.PERSIST_PINNED_ONLY),
-            allowDelete: s.get_boolean(SchemaKey.ALLOW_DELETE),
-            promoteOnSelect: s.get_boolean(SchemaKey.PROMOTE_ON_SELECT),
-            notifyCopy: s.get_boolean(SchemaKey.NOTIFY_COPY),
-            notifyCycle: s.get_boolean(SchemaKey.NOTIFY_CYCLE),
-            notifyClear: s.get_boolean(SchemaKey.NOTIFY_CLEAR),
-            confirmClear: s.get_boolean(SchemaKey.CONFIRM_CLEAR),
-            confirmPinnedDelete: s.get_boolean(SchemaKey.CONFIRM_PINNED_DELETE),
-            shortcutsEnabled: s.get_boolean(SchemaKey.SHORTCUTS_ENABLED),
-            panelPreviewChars: s.get_int(SchemaKey.PANEL_PREVIEW_CHARS),
-            displayMode: s.get_int(SchemaKey.PANEL_DISPLAY_MODE),
-            clearOnStartup: s.get_boolean(SchemaKey.CLEAR_ON_STARTUP),
-            pasteImmediately: s.get_boolean(SchemaKey.PASTE_IMMEDIATELY),
-            hideArrow: s.get_boolean(SchemaKey.HIDE_PANEL_ARROW),
-            blinkOnCopy: s.get_boolean(SchemaKey.BLINK_ON_COPY),
-            trimWhitespace: s.get_boolean(SchemaKey.TRIM_WHITESPACE),
-            keepActiveOnClear: s.get_boolean(SchemaKey.KEEP_ACTIVE_ON_CLEAR),
-            showPaste: s.get_boolean(SchemaKey.SHOW_PASTE_ACTION),
-            pinnedAtBottom: s.get_boolean(SchemaKey.PINNED_AT_BOTTOM),
-            storeImages: s.get_boolean(SchemaKey.STORE_IMAGES),
-            ignoredApps: s.get_strv(SchemaKey.IGNORED_APPS),
-            autoClearEnabled: s.get_boolean(SchemaKey.AUTO_CLEAR_ENABLED),
-            autoClearMinutes: s.get_int(SchemaKey.AUTO_CLEAR_MINUTES),
-            nextAutoClear: s.get_int(SchemaKey.NEXT_AUTO_CLEAR_EPOCH),
-            caseSensitive: s.get_boolean(SchemaKey.SEARCH_CASE_SENSITIVE),
-            useRegex: s.get_boolean(SchemaKey.SEARCH_USE_REGEX),
-            popupAtPointer: s.get_boolean(SchemaKey.POPUP_AT_POINTER),
-            showSearch: s.get_boolean(SchemaKey.SHOW_SEARCH),
-            showPrivateToggle: s.get_boolean(SchemaKey.SHOW_PRIVATE_TOGGLE),
-            showPrefs: s.get_boolean(SchemaKey.SHOW_PREFS_ACTION),
-            showClear: s.get_boolean(SchemaKey.SHOW_CLEAR_ACTION),
-            showDelete: s.get_boolean(SchemaKey.SHOW_DELETE_ACTION),
-            showTag: s.get_boolean(SchemaKey.SHOW_TAG_ACTION),
-            showPin: s.get_boolean(SchemaKey.SHOW_PIN_ACTION),
-            showEdit: s.get_boolean(SchemaKey.SHOW_EDIT_ACTION),
-            showPreview: s.get_boolean(SchemaKey.SHOW_PREVIEW_ACTION),
-            rowActionsVisibility: s.get_string(SchemaKey.ROW_ACTIONS_VISIBILITY) || 'hover',
-        };
+        this._prefs = readPrefs(this._ctx.settings);
     }
 
     async _onPrefsChanged(key) {
-        try {
-            if (key === SchemaKey.PENDING_IMPORT_DIR) {
-                if (this._historyReady)
-                    await this._processPendingImport();
-                return;
-            }
-
-            this._readPrefs();
-
-            const numericKeys = new Set([
-                SchemaKey.HISTORY_LIMIT,
-                SchemaKey.MAX_CACHE_SIZE_MB,
-                SchemaKey.AUTO_CLEAR_MINUTES,
-                SchemaKey.MENU_PREVIEW_CHARS,
-                SchemaKey.PANEL_PREVIEW_CHARS,
-            ]);
-
-            if (numericKeys.has(key)) {
-                this._prefsDebounceId = this._cancelTimer(this._prefsDebounceId);
-                this._prefsDebounceId = this._after(150, () => {
-                    this._pruneOverflow();
-                    this._allSectionRows().forEach(row => {
-                        this._refreshRowVisuals(row);
-                        row._prefs = this._prefs;
-                        syncRowActionsVisibility(row, this._prefs);
-                    });
-                    this._applyPanelLayout();
-                    this._syncMenuVisibility();
-                });
-                return;
-            }
-
-            if (!this._prefs.showPrivateToggle && this._privateMode && this._privateBtn) {
-                this._privateBtn.checked = false;
-                this._onPrivateModeChanged();
-            }
-
-            if (key === SchemaKey.PINNED_AT_BOTTOM)
-                this._reorderPinnedSection();
-
-            this._syncSearchToggles();
-            this._filterRows();
-            this._pruneOverflow();
-
-            this._allSectionRows().forEach(row => {
-                this._refreshRowVisuals(row);
-                row._prefs = this._prefs;
-                syncRowActionsVisibility(row, this._prefs);
-            });
-
-            this._applyPanelLayout();
-            this._renderPanelPreview(await this._readClipboard());
-
-            if (this._prefs.shortcutsEnabled)
-                this._registerShortcuts();
-            else
-                this._unregisterShortcuts();
-
-            this._syncFooterTooltips?.();
-            this._syncMenuVisibility();
-        } catch (err) {
-            this._logError('failed to apply preferences', err);
+        if (key === SchemaKey.PENDING_IMPORT_DIR) {
+            if (this._historyReady)
+                await this._processPendingImport();
+            return;
         }
+
+        this._readPrefs();
+
+        const numericKeys = new Set([
+            SchemaKey.HISTORY_LIMIT,
+            SchemaKey.CACHE_MAX_MB,
+            SchemaKey.AUTO_CLEAR_MINUTES,
+            SchemaKey.MENU_PREVIEW_CHARS,
+            SchemaKey.PANEL_PREVIEW_CHARS,
+        ]);
+
+        if (numericKeys.has(key)) {
+            this._prefsDebounceId = this._cancelTimer(this._prefsDebounceId);
+            this._prefsDebounceId = this._after(150, () => {
+                this._pruneOverflow();
+                this._allSectionRows().forEach(row => {
+                    this._refreshRowVisuals(row);
+                    row._prefs = this._prefs;
+                    syncRowActionsVisibility(row, this._prefs);
+                });
+                this._applyPanelLayout();
+                this._syncMenuVisibility();
+            });
+            return;
+        }
+
+        if (!this._prefs.showPrivateToggle && this._privateMode && this._privateBtn) {
+            this._privateBtn.checked = false;
+            this._onPrivateModeChanged();
+        }
+
+        if (!this._prefs.enablePinnedDragDrop)
+            this._drag.clear();
+
+        if (key === SchemaKey.PINNED_AT_BOTTOM)
+            this._reorderPinnedSection();
+
+        this._syncSearchToggles();
+        this._filterRows();
+        this._pruneOverflow();
+
+        this._allSectionRows().forEach(row => {
+            this._refreshRowVisuals(row);
+            row._prefs = this._prefs;
+            syncRowActionsVisibility(row, this._prefs);
+        });
+
+        this._applyPanelLayout();
+        this._renderPanelPreview(await this._readClipboard());
+
+        if (this._prefs.shortcutsEnabled)
+            this._registerShortcuts();
+        else
+            this._unregisterShortcuts();
+
+        this._syncFooterTooltips();
+        this._syncMenuVisibility();
     }
 
     _syncFooterTooltips() {
         const fmt = key => {
-            if (!this._prefs?.shortcutsEnabled)
+            if (!this._prefs.shortcutsEnabled)
                 return '';
-            const arr = this._ctx?.settings?.get_strv(key);
-            return arr?.[0] ? ` (${arr[0]})` : '';
+            const arr = this._ctx.settings.get_strv(key);
+            return arr[0] ? ` (${arr[0]})` : '';
         };
         if (this._privateBtn)
             this._privateBtn.accessible_name = `${_('Private mode')}${fmt(SchemaKey.SHORTCUT_PRIVATE_MODE)}`;
@@ -2146,15 +1659,6 @@ export const HubPanelButton = GObject.registerClass({
             settings.disconnect(this._settingsId);
             this._settingsId = 0;
         }
-        if (this._intervalMinutesId) {
-            settings.disconnect(this._intervalMinutesId);
-            this._intervalMinutesId = 0;
-        }
-        if (this._intervalEnabledId) {
-            settings.disconnect(this._intervalEnabledId);
-            this._intervalEnabledId = 0;
-        }
-        this._cleanupTimerId = this._cancelTimer(this._cleanupTimerId);
     }
 
     _stepHistory(delta) {
@@ -2194,7 +1698,7 @@ export const HubPanelButton = GObject.registerClass({
     }
 
     _pasteRow(row) {
-        this.menu.close(BoxPointer.PopupAnimation.NONE);
+        closeMenu(this.menu, false);
         if (global.stage.key_focus)
             global.stage.set_key_focus(null);
         const active = this._activeRow();
@@ -2207,7 +1711,7 @@ export const HubPanelButton = GObject.registerClass({
             this._paste.triggerPaste();
             this._after(300, () => {
                 this._suppressPanelUpdate = false;
-                if (active?.item)
+                if (active)
                     this._writeClipboard(active.item);
             });
         });
