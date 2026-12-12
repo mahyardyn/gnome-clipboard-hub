@@ -19,6 +19,7 @@ export const SchemaKey = Object.freeze({
     KEEP_ACTIVE_ON_CLEAR: 'keep-selected-on-clear',
     SHOW_PASTE_ACTION: 'paste-button',
     PINNED_AT_BOTTOM: 'pinned-on-bottom',
+    ENABLE_PINNED_DRAG_DROP: 'enable-pinned-drag-drop',
     SHORTCUT_TOGGLE_MENU: 'toggle-menu',
     SHORTCUT_CLEAR_HISTORY: 'clear-history',
     SHORTCUT_PREV_ITEM: 'prev-entry',
