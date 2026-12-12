@@ -5,52 +5,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
-import { boxLayoutProps } from '../platform/shellCompat.js';
-
-export function openTagPrompt({ currentTag, onSave, onDone }) {
-    const dialog = new ModalDialog.ModalDialog({ destroyOnClose: true });
-
-    const box = new St.BoxLayout({
-        ...boxLayoutProps(true),
-        style_class: 'ch-dialog-content',
-    });
-    box.add_child(new St.Label({
-        text: _('Entry Tag'),
-        style_class: 'ch-dialog-title',
-    }));
-
-    const input = new St.Entry({
-        text: currentTag || '',
-        hint_text: _('Enter tag...'),
-        can_focus: true,
-        x_expand: true,
-        style: 'min-width: 320px;',
-    });
-    box.add_child(input);
-    dialog.contentLayout.add_child(box);
-
-    dialog.addButton({
-        label: _('Discard'),
-        action: () => {
-            dialog.close();
-            onDone?.();
-        },
-        key: Clutter.KEY_Escape,
-    });
-
-    dialog.addButton({
-        label: _('Save'),
-        action: () => {
-            onSave(input.get_text().trim() || null);
-            dialog.close();
-            onDone?.();
-        },
-        default: true,
-    });
-
-    dialog.open();
-    input.grab_key_focus();
-}
+import { boxLayoutProps, SHELL_MAJOR } from '../platform/shellCompat.js';
 
 export function openEditPrompt({ initialText, onSave, onDone }) {
     const dialog = new ModalDialog.ModalDialog({ destroyOnClose: true });
@@ -81,12 +36,15 @@ export function openEditPrompt({ initialText, onSave, onDone }) {
         line_wrap: true,
     });
 
-    const selectionBg = new Cogl.Color();
-    selectionBg.init_from_4f(0.39, 0.59, 1.0, 0.71);
-    const selectionFg = new Cogl.Color();
-    selectionFg.init_from_4f(1.0, 1.0, 1.0, 1.0);
-    editor.selection_color = selectionBg;
-    editor.selected_text_color = selectionFg;
+    // Cogl.Color became the text selection color type in GNOME 47; use defaults on 45-46.
+    if (SHELL_MAJOR >= 47) {
+        const selectionBg = new Cogl.Color();
+        selectionBg.init_from_4f(0.39, 0.59, 1.0, 0.71);
+        const selectionFg = new Cogl.Color();
+        selectionFg.init_from_4f(1.0, 1.0, 1.0, 1.0);
+        editor.selection_color = selectionBg;
+        editor.selected_text_color = selectionFg;
+    }
 
     const surface = new St.BoxLayout({
         style_class: 'ch-edit-surface',
@@ -106,7 +64,8 @@ export function openEditPrompt({ initialText, onSave, onDone }) {
         label: _('Discard'),
         action: () => {
             dialog.close();
-            onDone?.();
+            if (onDone)
+                onDone();
         },
         key: Clutter.KEY_Escape,
     });
@@ -116,7 +75,8 @@ export function openEditPrompt({ initialText, onSave, onDone }) {
         action: () => {
             onSave(editor.get_text());
             dialog.close();
-            onDone?.();
+            if (onDone)
+                onDone();
         },
         default: true,
     });
@@ -166,7 +126,8 @@ export function openQuickLook({ text, onDone }) {
         label: _('Close'),
         action: () => {
             dialog.close();
-            onDone?.();
+            if (onDone)
+                onDone();
         },
         key: Clutter.KEY_Escape,
         default: true,
@@ -198,7 +159,8 @@ export class ImageLightbox {
 
         const dismiss = () => {
             this.close();
-            onClose?.();
+            if (onClose)
+                onClose();
         };
 
         overlay._clickId = overlay.connect('button-press-event', () => {
