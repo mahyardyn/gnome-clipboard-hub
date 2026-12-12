@@ -274,6 +274,32 @@
     background-color: rgba(53, 132, 228, 0.18);
 }
 
+.ch-drag-handle {
+    width: 22px;
+    height: 32px;
+    padding: 0;
+    border-radius: 4px;
+    opacity: 0.45;
+    background-color: transparent;
+    transition: opacity 120ms ease-in-out, background-color 120ms ease-in-out;
+}
+
+.ch-entry-row:hover .ch-drag-handle,
+.ch-drag-handle:hover {
+    opacity: 0.85;
+    background-color: rgba(128, 128, 128, 0.14);
+}
+
+.ch-drag-icon {
+    icon-size: 14px;
+}
+
+.ch-entry-row.ch-row-dragging {
+    opacity: 0.96;
+    background-color: rgba(53, 132, 228, 0.14);
+    border: 1px solid rgba(53, 132, 228, 0.35);
+}
+
 .ch-code-text {
     font-family: monospace;
     font-size: 0.88em;
@@ -327,6 +353,11 @@
 .ch-pin-badge {
     opacity: 0.55;
     color: #3584e4;
+}
+
+.ch-row-actions-overlay {
+    background-color: transparent;
+    padding-left: 8px;
 }
 
 .ch-row-actions {
