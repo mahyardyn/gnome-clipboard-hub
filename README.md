@@ -5,7 +5,7 @@
 **A local-first clipboard history manager for GNOME Shell 45–51 with live search, pinning, tagging, inline editing, image caching, and GTK4 preferences.**
 
 [![GNOME Shell 45-51](https://badgen.net/badge/GNOME%20Shell/45%E2%80%9351/blue)](metadata.json)
-[![Version 1.0.0](https://badgen.net/badge/Version/1.0.0/purple)](metadata.json)
+[![Version 1.1.0](https://badgen.net/badge/Version/1.1.0/purple)](metadata.json)
 [![Runtime GJS ESM](https://badgen.net/badge/Runtime/GJS%20ESM/orange)](extension.js)
 [![Display X11 & Wayland](https://badgen.net/badge/Display/X11%20%7C%20Wayland/grey)](README.md)
 [![License: MIT](https://badgen.net/badge/License/MIT/green)](LICENSE)
@@ -38,7 +38,11 @@ Works on any Linux distribution running **GNOME Shell 45–51** (Wayland on 45�
 
 ## Install
 
-### Option 1: From Release Bundle (Recommended)
+### Option 1: From GNOME Extensions (Recommended)
+
+[<img width="200" alt="Get it on GNOME Extensions" src="https://github.com/andyholmes/gnome-shell-extensions-badge/raw/master/get-it-on-ego.png">](https://extensions.gnome.org/extension/12241/clipboard-hub/)
+
+### Option 2: From Release Bundle
 
 1. Download [`clipboard-hub@mahyardyn.shell-extension.zip`](https://github.com/mahyardyn/gnome-clipboard-hub/releases/latest/download/clipboard-hub@mahyardyn.shell-extension.zip) from the latest GitHub Release.
 
@@ -64,7 +68,7 @@ Works on any Linux distribution running **GNOME Shell 45–51** (Wayland on 45�
    gnome-extensions prefs clipboard-hub@mahyardyn
    ```
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 Requires `gnome-extensions`, `glib-compile-schemas`, `gettext`, and `python3`:
 
@@ -105,6 +109,12 @@ node --test tests/*.test.js    # Run unit, schema, and boundary tests
 ---
 
 ## Changelog
+
+### v1.1.0
+
+- **Pinned Drag-and-Drop Reordering:** Added drag handle controls and `PinnedDragController` for reordering pinned entries, backed by the new `enable-pinned-drag-drop` GSettings toggle in Preferences and immutable `reorderPinnedItems` storage persistence.
+- **Modular UI & Storage Architecture:** Extracted `AutoClearController`, `PinnedDragController`, `menuChrome`, `tagSheet`, and `prefsReader` out of `indicator.js` and `historyStore.js`, unifying row hover overlays and simplifying `extension.js` / `prefs.js` lifecycle cleanup.
+- **Async File I/O & GNOME 45–51 Compatibility:** Standardized `Gio._promisify` async file operations (`load_contents_async` destructuring fix), added GNOME 51 `closeMenu` and `Cogl.Color` compatibility guards, removed `run_dispose()` from `PasteSynthesizer`, and dropped unused `confirmation.js` and E.G.O.-managed `version` metadata for strict E.G.O. compliance.
 
 ### v1.0.0
 

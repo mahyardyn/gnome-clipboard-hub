@@ -4,7 +4,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Clipboard Hub 1.0.0\n"
+"Project-Id-Version: Clipboard Hub 1.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/mahyardyn/gnome-clipboard-hub/issues\n"
 "POT-Creation-Date: 2026-12-09 21:00+0330\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"

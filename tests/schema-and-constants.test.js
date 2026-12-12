@@ -15,7 +15,7 @@ test('metadata.json defines valid Clipboard Hub identity and GNOME 45-51 support
     assert.equal(metadata['settings-schema'], 'org.gnome.shell.extensions.clipboard-hub');
     assert.equal(metadata['gettext-domain'], 'clipboard-hub');
     assert.equal('version' in metadata, false);
-    assert.equal(metadata['version-name'], '1.0.0');
+    assert.equal(metadata['version-name'], '1.1.0');
     assert.deepEqual(metadata['shell-version'], ['45', '46', '47', '48', '49', '50', '51']);
     assert.equal('license' in metadata, false);
     assert.match(metadata.description, /clipboard/i);
