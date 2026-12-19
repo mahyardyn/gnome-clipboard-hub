@@ -7,3 +7,5 @@ Updated documentation structure.
 - Reviewed contributor guidelines.
 
 - Verified markdown formatting.
+
+- Reviewed contributor guidelines.
