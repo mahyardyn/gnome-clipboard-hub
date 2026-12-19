@@ -9,3 +9,5 @@ Updated documentation structure.
 - Verified markdown formatting.
 
 - Reviewed contributor guidelines.
+
+- Verified markdown formatting.
